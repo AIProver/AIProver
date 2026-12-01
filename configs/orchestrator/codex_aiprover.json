@@ -1,0 +1,63 @@
+{
+  "_comment": [
+    "Codex in the orchestrator, checker, reviewer, and writer roles, and the AIProver model as prover.",
+    "Settings not named here take the defaults of orchestrator/config.py; docs/guide/configuration.md describes the roles and agent fields."
+  ],
+  "workers": 2,
+  "lean_parallel": 4,
+  "max_hosted_calls": 40,
+  "aiprover_attempts_per_lemma": 5,
+  "aiprover_session_slots": 8,
+  "aiprover_job_sessions": 3,
+  "aiprover_escalation_after": 2,
+  "max_escalations": 12,
+  "agents": {
+    "orchestrator": {
+      "timeout": 2400,
+      "max_output_tokens": 128000,
+      "backend": "codex",
+      "model": "gpt-6.1-sol",
+      "effort": "high",
+      "tools": true,
+      "phases": {
+        "judge": {
+          "tools": false
+        },
+        "escalation": {
+          "backend": "codex",
+          "model": "gpt-6.1-sol",
+          "effort": "high",
+          "tools": true
+        }
+      }
+    },
+    "checker": {
+      "backend": "codex",
+      "model": "gpt-6.1-sol",
+      "tools": false
+    },
+    "reviewer": {
+      "timeout": 2400,
+      "max_output_tokens": 128000,
+      "backend": "codex",
+      "model": "gpt-6.1-sol",
+      "effort": "high",
+      "tools": false
+    },
+    "writer": {
+      "timeout": 2400,
+      "max_output_tokens": 128000,
+      "backend": "codex",
+      "model": "gpt-6.1-sol",
+      "effort": "high",
+      "tools": false
+    },
+    "prover": {
+      "backend": "aiprover",
+      "model": "aiprover",
+      "config": "orchestration_plugin/aiprover.toml",
+      "timeout": 3600,
+      "max_turns": 200
+    }
+  }
+}

@@ -1,0 +1,50 @@
+/* Style shared by trace.html and trace_replay.html, after the query server's listing:
+   a dark masthead, one reading font, square corners, and no shadows. */
+body { font-size: 15px; }
+.topbar { background: var(--mast); color: var(--mast-ink); border: 0; padding: 10px 24px; }
+.topbar .btn { background: var(--mast); color: var(--mast-ink); border-color: var(--mast-ink); }
+.topbar .thm { font-family: var(--font-display); font-weight: 700; font-size: 1.35rem; letter-spacing: -0.01em; }
+.topbar .run { font-family: var(--font-mono); color: var(--mast-ink); font-size: 0.74rem; }
+.btn, a.btn { background: var(--surface); border-color: var(--line); font-size: 0.85rem; }
+.btn.primary { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+.btn.primary:hover:not(:disabled) { background: var(--accent); border-color: var(--accent); color: var(--bg); filter: none; }
+.eyebrow { color: var(--accent); font-weight: 700; letter-spacing: 0.14em; }
+
+.stage { background: var(--bg); }
+
+.rnode rect.body { fill: var(--surface); stroke-width: 1.2; }
+.rnode text { font-family: var(--font-ui); }
+.rnode .t1 { font-family: var(--font-display); font-size: 14px; font-weight: 600; }
+.rnode .t1.mono { font-family: var(--font-mono); font-size: 12px; }
+.rnode .t2 { font-family: var(--font-prose); font-size: 12px; }
+.rnode.root rect.body { fill: var(--surface-2); }
+.redge { opacity: 0.7; stroke-width: 1.8; stroke-linecap: round; }
+.rlabel { font-family: var(--font-prose); font-size: 12px; }
+.band { fill: var(--surface-2); opacity: 0.45; }
+.band-label { font-family: var(--font-display); font-weight: 600; letter-spacing: 0; font-size: 16px; fill: var(--ink); }
+
+.side { background: var(--surface); border-left: 1px solid var(--line); }
+.narration { padding: 22px 24px; }
+.narration h3 { font-family: var(--font-display); font-size: 1.45rem; font-weight: 600; line-height: 1.15; letter-spacing: -0.01em; }
+.narration p { font-family: var(--font-prose); font-size: 1.04rem; color: var(--ink); line-height: 1.5; }
+.log button { padding: 6px 24px; font-size: 0.84rem; }
+.log button.now { background: var(--accent-soft); box-shadow: inset 3px 0 0 var(--accent); }
+
+.transport { background: var(--bg); border-top: 1px solid var(--ink); }
+.transport select { background: var(--surface); }
+.phases span { font-weight: 600; letter-spacing: 0.04em; }
+.phases span.on { background: var(--accent); color: var(--bg); }
+
+.drawer-head { background: var(--surface); }
+.drawer-head h3 { font-family: var(--font-display); font-size: 1.2rem; }
+.tabs button[aria-selected="true"] { border-bottom-color: var(--accent); }
+.prose { font-size: 1.1rem; line-height: 1.65; }
+.scrim { background: rgba(0, 0, 0, 0.35); }
+
+h1, h2 { font-family: var(--font-display); letter-spacing: -0.01em; }
+nav.chapters button[aria-current="step"] { background: var(--accent-soft); box-shadow: inset 3px 0 0 var(--accent); }
+nav.chapters button .n { color: var(--accent); }
+.stepper { background: var(--bg); border-top: 1px solid var(--ink); }
+.chip[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--bg); }
+.steprow:hover { background: var(--accent-soft); }
+*:not(.dot):not(.sw) { border-radius: 0 !important; }

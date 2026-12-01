@@ -1,0 +1,121 @@
+# Credentials
+credentials.json
+configs/server/tokens.json
+.env
+*.key
+*.pem
+**/.vibe/
+*.slurm_spec.json
+*.aiprover.toml
+
+# Lean build output and generated library modules
+.lake/
+*.olean
+orchestration_workspace/Definitions/*.lean
+orchestration_workspace/Theorems/*.lean
+orchestration_workspace/Solutions/*.lean
+orchestration_workspace/.lake_build.lock
+workspaces/
+
+# Generated Lean outputs of orchestration runs
+results/**/*.lean
+
+# Databases of the theorem library and the query server
+state/
+
+# AIProver runtime state, environments and binaries
+aiprover/bin/
+aiprover/work/
+aiprover/work_*/
+aiprover/venv_*/
+aiprover/lean_project/
+aiprover/nix/
+aiprover/harness
+
+# Written by ./setup for each device
+orchestration_plugin/aiprover.toml
+orchestration_plugin/endpoint.toml
+
+# Nix
+result
+result-*
+.direnv/
+
+# Scratch space and logs
+temp/
+logs/
+*.log
+*.out
+*.err
+results/
+libraries/
+lean_releases/
+# Links to scratch that scripts/slurm/setup.sh and lean_release.sh make.
+/aiprover
+/lean_releases
+data/*
+!data/examples.jsonl
+analysis/
+
+# Python
+__pycache__/
+*.pyc
+*.egg-info/
+/build/
+.venv*/
+
+# Editor and OS
+.vscode/
+.idea/
+.DS_Store
+
+# Working notes, drafts, and the private benchmark: only the README is a
+# document at the root.
+/*.md
+!/README.md
+/*.html
+icml*/
+benchmark/
+tests/test_benchmark.py
+
+# Misc
+docs/*
+!docs/figures/
+docs/figures/*
+!docs/figures/orchestration_overview.png
+!docs/figures/project_overview.png
+!docs/figures/exploration.png
+!docs/figures/investigation.png
+!docs/figures/investigation_setting.png
+!docs/figures/exploration_start.png
+
+# Runtime state of per-user servers (scripts/user/aiprover-server).
+users/
+
+# Settings of one deployment (configs/site.example.json). A site's own harness
+# configs, run configs, scripts, and services sit beside the generic ones,
+# which alone are tracked.
+configs/site.json
+configs/site.env
+configs/aiprover/*
+!configs/aiprover/slurm.toml
+configs/orchestrator/*
+!configs/orchestrator/aiprover.json
+!configs/orchestrator/claude.json
+!configs/orchestrator/codex.json
+!configs/orchestrator/codex_aiprover.json
+!configs/orchestrator/default.json
+!configs/orchestrator/orchestrator_phases.json
+!configs/orchestrator/orchestrator_phases_economy.json
+scripts/*
+!scripts/export_guide.js
+!scripts/slurm/
+!scripts/systemd/
+!scripts/user/
+scripts/systemd/*
+!scripts/systemd/install
+!scripts/systemd/aiprover_mathlib_index.service
+!scripts/systemd/aiprover_paper_search.service
+!scripts/systemd/aiprover_query_server.service
+# The guides of the README's sections.
+!docs/guide/
