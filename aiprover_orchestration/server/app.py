@@ -4,25 +4,18 @@ Start (single process; the job worker lives in it):
     uvicorn aiprover_orchestration.server.app:app --host 0.0.0.0 --port 8443
 
 Access is open by default: the server is run by its own users, no token
-is required, submissions are queued without approval, and every visitor
-sees and may cancel every run.
-
-Two pages share the API: the user page `/user` (where `/` leads) offers the
-persistent model server and the open and OpenAI math problems, and lists the runs submitted from
-it; the development page `/dev` offers every GPU group, model and dataset and
-lists every run (`PAGES`; API calls name the page with `?page=dev`, and a call
-that names none is the user page's).
+is required, and every visitor sees and may cancel every run. The page of
+projects, at /projects, offers every GPU group, model and dataset.
 
 With `QUERY_SERVER_AUTH=on` in the environment, users authenticate with a
 bearer token from `configs/server/tokens.json` (`{"<token>": "<user
 name>"}`), sent as `Authorization: Bearer <token>` or as the `token` cookie
-that `POST /api/login` sets for the web page, and a submission awaits
-approval by a token holder.
+that `POST /api/login` sets for the web page; each user then sees and
+changes only their own runs and projects.
 
-Claude roles run on the `claude` login of the account that runs the server.
-The user page therefore accepts them only on a per-user server
-(scripts/user/aiprover-server, `QUERY_SERVER_PER_USER=on`), where that account
-is the submitting user's own.
+Claude and Codex roles run on the logins of the account that runs the
+server, which are signed in from that machine only. On a shared machine each
+person therefore runs a server of their own (scripts/user/aiprover-server).
 """
 
 import asyncio
@@ -48,10 +41,9 @@ import urllib.request
 import zipfile
 from collections import Counter
 from contextlib import asynccontextmanager
-from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path, PurePosixPath
-from typing import Literal
+from typing import Annotated, Literal
 
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.exception_handlers import http_exception_handler
@@ -63,7 +55,7 @@ from fastapi.responses import (
 )
 from fastapi.staticfiles import StaticFiles
 from starlette.background import BackgroundTask
-from pydantic import AliasChoices, BaseModel, Field, ValidationError
+from pydantic import AliasChoices, BaseModel, Field, ValidationError, model_validator
 from fastapi.exceptions import RequestValidationError
 
 from ..lean import releases
@@ -71,13 +63,12 @@ from ..library import api as library_api
 from ..orchestrator import gpu_usage, libraries
 from ..orchestrator.config import FILE_HEADER, MAIN_NAME, current_names
 from ..agents.base import TOKENS_PER_USD
-from ..agents.codex_cli import DEFAULT_CODEX_MODEL
 from ..orchestrator import project as project_file
 from ..orchestrator import autopilot
 from ..orchestrator import ledger as project_ledger
 from ..orchestrator.project import (CONCLUSIVE, PLAN_REVIEW, PROJECTS_DIR, open_cruxes, strategy_flag,
                                     task_state, task_status)
-from ..orchestrator.project_tasks import ROLES, THEOREM_NAME
+from ..orchestrator.project_tasks import ROLES, THEOREM_NAME, session_selection
 from ..findings import findings
 from ..orchestrator.reports import blueprint
 from ..orchestrator.reports.informal import RESULT_ROW_SUFFIX
@@ -113,16 +104,13 @@ from .model_servers import control_master_running, run_command
 TOKENS = CONFIG_DIR / "server" / "tokens.json"
 AUTH_REQUIRED = os.environ.get("QUERY_SERVER_AUTH", "off") == "on"
 PER_USER = os.environ.get("QUERY_SERVER_PER_USER", "off") == "on"
-# Token users who, with authentication, use the development page (the
-# server's own login and every GPU group) and approve runs.
-ADMINS = set(filter(None, os.environ.get("QUERY_SERVER_ADMINS", "").split(",")))
 # Host names besides IP addresses and single-label names (`localhost`) that
 # an unauthenticated server answers; others are refused, against DNS
 # rebinding, whose names always have a dot.
 HOSTS = set(filter(None, os.environ.get("QUERY_SERVER_HOSTS", "").split(",")))
 GUEST = project_file.GUEST
 STATIC_DIR = Path(__file__).parent / "static"
-# The page of projects, at /user and /dev.
+# The page of projects, at /projects.
 MAIN_PAGE = STATIC_DIR / "unified.html"
 MAX_OPEN_JOBS_PER_USER = 3
 MAX_QUEUED_JOBS = 20
@@ -287,17 +275,10 @@ def current_user(request: Request) -> str:
     return user
 
 
-def approver(request: Request) -> str:
-    user = token_user(request)
-    if user is None or user not in ADMINS:
-        raise HTTPException(403, "approval requires an administrator's token")
-    return user
-
-
-def may_approve(user: str) -> bool:
-    """Whether `user` approves runs and spending: with authentication an
-    administrator, without it anyone."""
-    return not AUTH_REQUIRED or user in ADMINS
+def may_change(user: str, owners: set[str]) -> bool:
+    """Whether `user` changes what `owners` own: anyone without
+    authentication, else only its owner."""
+    return not AUTH_REQUIRED or owners <= {user}
 
 
 def visible_owner(user: str) -> str | None:
@@ -461,23 +442,6 @@ def book_label(statement: str) -> str:
     return match.group(1) if match else ""
 
 
-@dataclass(frozen=True)
-class Page:
-    """What a page offers: GPU groups (the first is the default), AIProver
-    versions and datasets of data/ (None: all), default model choices,
-    whether its run list holds only the runs submitted from it, whether its
-    runs may use Claude roles on the server's login, and whether it lists
-    the runs of per-user servers (read-only)."""
-
-    gpu_groups: tuple[str, ...]
-    versions: tuple[str, ...] | None = None
-    datasets: tuple[str, ...] | None = None
-    defaults: dict = field(default_factory=dict)
-    own_runs: bool = False
-    claude: bool = True
-    user_servers: bool = False
-
-
 # A per-user server offers the groups any account can reach.
 PERSONAL_GROUPS = (model_servers.PERSISTENT_GROUP, "cpu")
 if model_servers.LOCAL_CLUSTER:
@@ -485,49 +449,19 @@ if model_servers.LOCAL_CLUSTER:
         name for name in model_servers.SITE.get("groups", {})
         if not model_servers.GPU_GROUPS[name].serverless
     )
-ALL_GROUPS = tuple(
+# The GPU groups the page offers, the first the default.
+OFFERED_GROUPS = PERSONAL_GROUPS if PER_USER else tuple(
     sorted(
         model_servers.GPU_GROUPS,
         key=lambda group: group != model_servers.DEFAULT_GROUP,
     )
 )
-PAGES = {
-    "dev": Page(
-        PERSONAL_GROUPS if PER_USER else ALL_GROUPS,
-        user_servers=True,
-    ),
-    "user": Page(
-        PERSONAL_GROUPS if PER_USER else (model_servers.PERSISTENT_GROUP,),
-        versions=(model_servers.PERSISTENT_GROUP,),
-        datasets=("examples.jsonl",),
-        defaults={
-            "subagent": {"provider": "aiprover", "model": model_servers.PERSISTENT_GROUP, "effort": ""}
-        },
-        own_runs=True,
-        claude=PER_USER,
-    ),
-}
 
 
-DEFAULT_PAGE = "user"
-
-
-def page_of(page: str = DEFAULT_PAGE, user: str = Depends(current_user)) -> Page:
-    """The page named by the `page` query parameter, if `user` may use it."""
-    if page not in PAGES:
-        raise HTTPException(400, f"unknown page {page!r}")
-    if page == "dev" and AUTH_REQUIRED and user not in ADMINS:
-        raise HTTPException(403, "the development page is for administrators")
-    return PAGES[page]
-
-
-def read_dataset(page: Page = PAGES["dev"]) -> dict[str, dict]:
-    """Problems of the page's JSONL files in data/, by UUID, each with its
-    file."""
+def read_dataset() -> dict[str, dict]:
+    """Problems of the JSONL files in data/, by UUID, each with its file."""
     problems = {}
     for path in sorted(DATA_DIR.glob("*.jsonl")):
-        if page.datasets is not None and path.name not in page.datasets:
-            continue
         with open(path) as f:
             for line in f:
                 row = json.loads(line)
@@ -541,18 +475,18 @@ def serve_landing_page() -> FileResponse:
     return FileResponse(STATIC_DIR / "landing.html")
 
 
-@app.get("/user")
-@app.get("/dev")
+@app.get("/projects")
 def serve_page() -> FileResponse:
-    """Both pages; the page reads which one it is from its path."""
     return FileResponse(MAIN_PAGE)
 
 
+@app.get("/user")
+@app.get("/dev")
 @app.get("/classic")
 @app.get("/classic/dev")
-def redirect_classic_page(request: Request) -> RedirectResponse:
-    """The archived classic page's addresses lead to the page of projects."""
-    return RedirectResponse(request.url.path.removeprefix("/classic") or "/user", status_code=301)
+def redirect_earlier_pages() -> RedirectResponse:
+    """The addresses of earlier pages lead to the page of projects."""
+    return RedirectResponse("/projects", status_code=301)
 
 
 @app.get("/guide")
@@ -566,9 +500,9 @@ def me(request: Request, user: str = Depends(current_user)) -> dict:
     return {
         "user": user,
         "auth_required": AUTH_REQUIRED,
-        "approver": AUTH_REQUIRED and token_user(request) is not None,
-        # Who administers the server, and so sees the System view.
-        "admin": may_approve(user),
+        # Whether the request comes from this machine, which alone signs in
+        # and adds model servers (machine_only).
+        "local": is_local(request),
         # The Claude account of a per-user server, which is its user's own;
         # a shared server does not show its account.
         "per_user": PER_USER,
@@ -589,7 +523,7 @@ def proxy_pool(group: model_servers.GpuGroup) -> list[dict]:
 
 @app.get("/api/health")
 def health(
-    user: str = Depends(current_user), page: Page = Depends(page_of)
+    user: str = Depends(current_user)
 ) -> dict:
     running = store.in_states("running", "cancelling")
     groups = {}
@@ -640,9 +574,8 @@ def health(
         "groups": {
             name: group
             for name, group in groups.items()
-            if name in page.gpu_groups
+            if name in OFFERED_GROUPS
         },
-        "awaiting_approval": len(store.in_states("awaiting_approval")),
         "queued": len(store.in_states("queued")),
         "running": len(running),
     }
@@ -650,7 +583,7 @@ def health(
 
 @app.get("/api/problems")
 def problems(
-    user: str = Depends(current_user), page: Page = Depends(page_of)
+    user: str = Depends(current_user)
 ) -> list[dict]:
     return [
         {
@@ -659,7 +592,7 @@ def problems(
             "source": row.get("source_name"),
             "label": book_label(row.get("informal_statement", "")),
         }
-        for uuid, row in read_dataset(page).items()
+        for uuid, row in read_dataset().items()
     ]
 
 
@@ -696,23 +629,15 @@ class Submission(BaseModel):
     after: str = ""  # a run that must end first
     settings: dict = {}  # orchestrator settings (settings.SETTINGS)
     lean_release: str = ""  # an installed Lean release; by default the pin
-    page: str = DEFAULT_PAGE  # the page submitting (PAGES)
 
 
 @app.get("/api/models")
 def model_catalog(
-    user: str = Depends(current_user), page: Page = Depends(page_of)
+    user: str = Depends(current_user)
 ) -> dict:
-    catalog = models.catalog()
-    return catalog | {
-        "aiprover": [
-            version
-            for version in catalog["aiprover"]
-            if page.versions is None or version["model"] in page.versions
-        ],
-        "default": catalog["default"] | page.defaults,
-        "gpu_groups": list(page.gpu_groups),
-        "default_gpu_group": page.gpu_groups[0],
+    return models.catalog() | {
+        "gpu_groups": list(OFFERED_GROUPS),
+        "default_gpu_group": OFFERED_GROUPS[0],
         "settings": settings.catalog(json.loads(CONFIG.read_text())),
     }
 
@@ -753,13 +678,6 @@ def statement_title(statement: str) -> str:
     ).strip()[:120]
 
 
-def claude_allowed(page: Page, selection: dict) -> bool:
-    """Whether the page's runs may use `selection` on the server's login."""
-    return page.claude or not any(
-        choice["provider"] == "claude" for choice in selection.values()
-    )
-
-
 def check_capacity(user: str) -> None:
     """Refuse a new or resumed run beyond the per-user and queue limits."""
     open_jobs = [job for job in store.jobs(user) if job["state"] in OPEN_STATES]
@@ -767,20 +685,21 @@ def check_capacity(user: str) -> None:
         raise HTTPException(
             429, f"at most {MAX_OPEN_JOBS_PER_USER} open runs per user"
         )
-    if len(store.in_states("awaiting_approval", "queued")) >= MAX_QUEUED_JOBS:
+    if len(store.in_states("queued")) >= MAX_QUEUED_JOBS:
         raise HTTPException(503, "queue is full")
 
 
 def require_sign_in(selection: dict) -> None:
     """Refuse a selection whose service is not signed in, naming it for the
-    page's prompt. A shared server's Claude is its owner's standing login."""
+    page's prompt. A service whose key is set needs no sign-in, and a shared
+    server's Claude is its owner's standing login."""
     chosen = {
         choice["provider"]
         for choice in selection.values()
     }
     for service, info in accounts.SERVICES.items():
         needed = service in chosen and (PER_USER or service == "codex")
-        if needed and not accounts.account(service):
+        if needed and not models.available(service):
             raise HTTPException(
                 409,
                 {"sign_in": service, "message": f"Sign in to {info['label']}"},
@@ -794,7 +713,7 @@ def check_group(name: str, selection: dict) -> None:
         raise HTTPException(
             400,
             f"group {name!r} has no model server: every role, "
-            "including the subagent, must use Claude or a hosted model",
+            "including the subagent, must use a hosted model",
         )
     if not group.job_name and models.checkpoint_of(selection) is not None:
         # A persistent server serves its own version; a checkpoint needs a
@@ -812,29 +731,19 @@ def in_data(path: str) -> bool:
     return any(Path(path).resolve().is_relative_to(r.resolve()) for r in roots)
 
 
-def run_configuration(body: Submission, page: Page) -> tuple[dict, dict]:
+def run_configuration(body: Submission) -> tuple[dict, dict]:
     """The models and run settings of a submission, checked as a run's are:
     its GPU group, models, settings, Lean release, and sign-in."""
-    if body.gpu_group not in page.gpu_groups:
+    if body.gpu_group not in OFFERED_GROUPS:
         raise HTTPException(400, f"unknown GPU group {body.gpu_group!r}")
     try:
-        selection = models.validate(
-            page.defaults
-            | {
-                role: getattr(body, role).model_dump(exclude_none=True)
-                for role in models.SELECTABLE_ROLES
-                if getattr(body, role)
-            }
-        )
+        selection = models.validate({
+            role: getattr(body, role).model_dump(exclude_none=True)
+            for role in models.SELECTABLE_ROLES
+            if getattr(body, role)
+        })
     except ValueError as error:
         raise HTTPException(400, str(error))
-    if not claude_allowed(page, selection):
-        raise HTTPException(
-            400,
-            "hosted roles run on the login of the account that runs the "
-            "server: start a server of your own with scripts/user/aiprover-server "
-            "(docs/guide/web_server.md, \"A shared host\")",
-        )
     try:
         run_settings = settings.validate(body.settings)
     except ValueError as error:
@@ -844,12 +753,6 @@ def run_configuration(body: Submission, page: Page) -> tuple[dict, dict]:
         raise HTTPException(400, f"Lean {release} is not installed here")
     if release != DEFAULT_LEAN_RELEASE:
         run_settings["lean_release"] = release
-    if page.versions is not None and not (
-        models.checkpoint_names(selection) <= set(page.versions)
-    ):
-        raise HTTPException(
-            400, f"this page offers AIProver {', '.join(page.versions)} only"
-        )
     check_group(body.gpu_group, selection)
     require_sign_in(selection)
     return selection, run_settings
@@ -858,18 +761,17 @@ def run_configuration(body: Submission, page: Page) -> tuple[dict, dict]:
 @app.post("/api/runs", status_code=201)
 def submit(body: Submission, user: str = Depends(current_user)) -> dict:
     check_capacity(user)
-    return queue_run(body, user, page_of(body.page, user))
+    return queue_run(body, user)
 
 
-def queue_run(body: Submission, user: str, page: Page, approved_by: str = "", source: str = "") -> dict:
-    """Add a run of `user`, checked as `page` checks its runs; one approved
-    beforehand (`approved_by`) is queued without awaiting an approval. A
-    submission names only an uploaded folder as its source, whereas the
-    server names a project's folder for the project's runs (`source`)."""
-    selection, run_settings = run_configuration(body, page)
+def queue_run(body: Submission, user: str, source: str = "") -> dict:
+    """Add a run of `user`. A submission names only an uploaded folder as its
+    source, whereas the server names a project's folder for the project's
+    runs (`source`)."""
+    selection, run_settings = run_configuration(body)
 
     if body.uuid:
-        row = read_dataset(page).get(body.uuid)
+        row = read_dataset().get(body.uuid)
         if row is None:
             raise HTTPException(400, f"unknown problem {body.uuid}")
         run_id = new_run_id(body.uuid, body.name)
@@ -914,13 +816,11 @@ def queue_run(body: Submission, user: str, page: Page, approved_by: str = "", so
             "uuid": uuid,
             "title": title,
             "dataset": str(dataset),
-            "state": "awaiting_approval" if AUTH_REQUIRED and not approved_by else "queued",
-            "approved_by": approved_by or None,
+            "state": "queued",
             "submitted": time.time(),
             "agents": json.dumps(selection),
             "options": json.dumps(options) if options else None,
             "gpu_group": body.gpu_group,
-            "page": body.page,
             "problem_group": body.group.strip()[:80] or None,
         }
     )
@@ -1013,7 +913,7 @@ def read_run(unpacked: Path) -> dict:
     }
 
 
-def restore_run(upload, user: str, page: str) -> str:
+def restore_run(upload, user: str) -> str:
     """Add a run archive to the run list as a finished run (restore_folder)."""
     with tempfile.TemporaryDirectory(dir=TEMP_DIR) as staging:
         unpacked = Path(staging) / "run"
@@ -1023,13 +923,13 @@ def restore_run(upload, user: str, page: str) -> str:
         # An archive is arbitrary data; any failure to read it is the upload's.
         except Exception as error:
             raise HTTPException(400, f"unreadable run archive: {error}")
-        return restore_folder(unpacked, user, page)
+        return restore_folder(unpacked, user)
 
 
-def restore_folder(unpacked: Path, user: str, page: str, group: str = "") -> str:
+def restore_folder(unpacked: Path, user: str, group: str = "") -> str:
     """Add an unpacked run folder to the run list as a finished run, in the
     group `group` if given; its results stay as they were produced and are
-    not checked again. A resumed import uses the page's default models."""
+    not checked again. A resumed import uses the default models."""
     try:
         run = read_run(unpacked)
         blueprint.from_summary(unpacked)
@@ -1052,9 +952,8 @@ def restore_folder(unpacked: Path, user: str, page: str, group: str = "") -> str
             "state": "finished",
             "submitted": now,
             "ended": now,
-            "agents": json.dumps(models.validate(PAGES[page].defaults)),
-            "gpu_group": PAGES[page].gpu_groups[0],
-            "page": page,
+            "agents": json.dumps(models.validate({})),
+            "gpu_group": OFFERED_GROUPS[0],
             **({"problem_group": group} if group else {}),
         }
     )
@@ -1065,10 +964,8 @@ def restore_folder(unpacked: Path, user: str, page: str, group: str = "") -> str
 async def import_run(
     request: Request,
     user: str = Depends(current_user),
-    page: str = DEFAULT_PAGE,
 ) -> dict:
     """Add a run from a zip of its folder or of its export (the body)."""
-    page_of(page, user)
     if AUTH_REQUIRED and (
         sum(bool(job["imported"]) for job in store.jobs(user))
         >= MAX_IMPORTS_PER_USER
@@ -1077,7 +974,7 @@ async def import_run(
             429, f"at most {MAX_IMPORTS_PER_USER} imported runs per user"
         )
     with await stream_upload(request, "run archive") as upload:
-        run_id = await asyncio.to_thread(restore_run, upload, user, page)
+        run_id = await asyncio.to_thread(restore_run, upload, user)
     return {"run_id": run_id, "state": "finished"}
 
 
@@ -1243,15 +1140,11 @@ async def upload_package(
 
 def may_continue(job: dict) -> bool:
     """Whether this server may run the job further: a run of its own with a
-    trace to continue from, whose Claude roles its page may run. An imported
-    run needs its problem and, having had no approval, a server without
-    authentication."""
+    trace to continue from. An imported run needs its problem and, having
+    been chosen by no one here, a server without authentication."""
     return (
         "home" not in job
         and (run_dir(job, RESULTS_DIR) / "trace.json").exists()
-        and claude_allowed(
-            PAGES.get(job.get("page"), PAGES["dev"]), job_selection(job)
-        )
         and (
             not job.get("imported")
             or (job["imported"] == "resume" and not AUTH_REQUIRED)
@@ -1409,31 +1302,20 @@ def describe(job: dict) -> dict:
     }
 
 
-def visible_jobs(user: str, page: str) -> list[dict]:
-    """Every visible run on the development page; on a page with its own run
-    list, the runs submitted from it."""
-    own_runs = page_of(page, user).own_runs
-    jobs = [
+def visible_jobs(user: str) -> list[dict]:
+    """The runs `user` sees, with those of the accounts' servers."""
+    jobs = store.jobs(visible_owner(user)) + [
         job
-        for job in store.jobs(visible_owner(user))
-        if not own_runs or job.get("page") == page
+        for account in other_users()
+        if visible_owner(user) in (None, account)
+        for job in user_jobs(account)
     ]
-    if page_of(page, user).user_servers:
-        jobs += [
-            job
-            for account in other_users()
-            if visible_owner(user) in (None, account)
-            for job in user_jobs(account)
-        ]
-        jobs.sort(key=lambda job: job["submitted"] or 0, reverse=True)
-    return jobs
+    return sorted(jobs, key=lambda job: job["submitted"] or 0, reverse=True)
 
 
 @app.get("/api/runs")
-def list_runs(
-    user: str = Depends(current_user), page: str = DEFAULT_PAGE
-) -> list[dict]:
-    return [describe(job) for job in visible_jobs(user, page)]
+def list_runs(user: str = Depends(current_user)) -> list[dict]:
+    return [describe(job) for job in visible_jobs(user)]
 
 
 @app.get("/api/runs/{run_id}")
@@ -1460,9 +1342,9 @@ def set_options(job: dict, **values) -> None:
     store.update(job["run_id"], options=json.dumps(options))
 
 
-def requeued(job: dict, approval: bool = False) -> dict:
-    """Queue an ended run again, with `approval` once approved."""
-    if not worker.resume(job["run_id"], approval):
+def requeued(job: dict) -> dict:
+    """Queue an ended run again."""
+    if not worker.resume(job["run_id"]):
         raise HTTPException(409, "run changed state; reload the list")
     return describe(store.get(job["run_id"]))
 
@@ -1471,12 +1353,17 @@ def requeued(job: dict, approval: bool = False) -> dict:
 
 class Resumption(BaseModel):
     max_hosted_usd: int | None = Field(
-        None, validation_alias=AliasChoices("max_hosted_usd", "max_claude_usd")
+        None, ge=1, validation_alias=AliasChoices("max_hosted_usd", "max_claude_usd")
     )
+    no_limit: bool = False  # stored as a limit of 0
     orchestrator: Selection | None = None
     gpu_group: str = ""
     # A research report for a replan; one command-line argument of the run.
     findings: str = Field("", max_length=60000)
+
+    @property
+    def limit(self) -> int | None:
+        return 0 if self.no_limit else self.max_hosted_usd
 
 
 def resumption_settings(body: Resumption, job: dict) -> dict:
@@ -1488,14 +1375,12 @@ def resumption_settings(body: Resumption, job: dict) -> dict:
     source = agents.get("orchestrator", {}).get("source_dir")
     if source and Path(source).is_dir() and in_data(source):
         options["source_dir"] = source
-    page = PAGES.get(job.get("page"), PAGES[DEFAULT_PAGE])
     try:
         # A run from before model choices keeps the served config.
         selection = job_selection(job)
         selection = selection and models.validate(selection)
-        if body.max_hosted_usd is not None:
-            limit = {"max_hosted_usd": body.max_hosted_usd}
-            options |= settings.validate(limit)
+        if body.limit is not None:
+            options |= settings.validate({"max_hosted_usd": body.limit})
         if body.orchestrator:
             choice = {
                 "orchestrator": body.orchestrator.model_dump(exclude_none=True)
@@ -1504,10 +1389,8 @@ def resumption_settings(body: Resumption, job: dict) -> dict:
             fields["agents"] = json.dumps(selection)
     except ValueError as error:
         raise HTTPException(422, str(error)) from error
-    if not claude_allowed(page, selection):
-        raise HTTPException(400, "this page runs no Claude role")
     if body.gpu_group:
-        if body.gpu_group not in page.gpu_groups:
+        if body.gpu_group not in OFFERED_GROUPS:
             raise HTTPException(422, f"unknown GPU group {body.gpu_group}")
         check_group(body.gpu_group, selection)
         fields["gpu_group"] = body.gpu_group
@@ -1533,35 +1416,21 @@ def resume_run(
     user: str = Depends(current_user),
 ) -> dict:
     """Queue an ended run again; it continues from its last completed step.
-    A run that has spent its hosted-model limit needs a higher one, and a
-    limit above the one it was approved with, or above a user's cap
-    (USER_TASK_USD), awaits an approval, unless the caller may approve."""
+    A run that has spent its hosted-model limit needs a higher one."""
     if not resumable(job):
         raise HTTPException(409, f"run is {job['state']}; it cannot resume")
     check_capacity(user)
-    approved = modernize(json.loads(job.get("options") or "{}")).get("max_hosted_usd")
-    # A limit of 0 means no limit, so it raises any approved limit but 0.
-    asked = body.max_hosted_usd
-    raised = asked is not None and approved != 0 and (approved is None or asked == 0 or asked > approved)
-    # A run that has spent its limit resumes only with a higher one.
+    earlier = modernize(json.loads(job.get("options") or "{}")).get("max_hosted_usd")
+    # A stored limit of 0 means no limit, so no limit raises any earlier limit but 0.
+    asked = body.limit
+    raised = asked is not None and earlier != 0 and (earlier is None or asked == 0 or asked > earlier)
     if not raised and spent_limit(job):
         raise HTTPException(409, "spending limit reached")
-    above_cap = asked is not None and (asked == 0 or asked > USER_TASK_USD)
-    approval = (raised or above_cap) and not may_approve(user)
     fields = resumption_settings(body, job)
-    options = fields.pop("options")
-    # A raised limit takes effect only once an approver approves the run;
-    # until then the run keeps the limit it was approved with, and a
-    # resumption without a raise withdraws an earlier request.
-    stored = modernize(json.loads(job.get("options") or "{}"))
-    if approval:
-        options["pending_max_hosted_usd"] = options.pop("max_hosted_usd", body.max_hosted_usd)
-    elif stored.get("pending_max_hosted_usd") is not None:
-        options["pending_max_hosted_usd"] = None
-    set_options(job, **options)
+    set_options(job, **fields.pop("options"))
     if fields:
         store.update(job["run_id"], **fields)
-    return requeued(job, approval)
+    return requeued(job)
 
 
 @app.post("/api/runs/{run_id}/report")
@@ -1573,6 +1442,10 @@ def request_report(
     if not reportable(job, run_files(run_dir(job, RESULTS_DIR))):
         raise HTTPException(409, "this run has no report to write")
     check_capacity(user)
+    # Only the documents' writer and reviewer run.
+    selection = job_selection(job)
+    inherited = {role: selection.get(role) or selection.get("orchestrator") for role in ("writer", "reviewer")}
+    require_sign_in({role: choice for role, choice in inherited.items() if choice})
     set_options(job, write_reports=True, documents_only=True)
     return requeued(job)
 
@@ -1590,11 +1463,10 @@ def decide_plan(
 ) -> dict:
     """Record the reviewer's decision on a proof plan. Each decision but a
     rejection queues the run, which continues from its trace. The plan review
-    of a project's run is the project's approval gate, which its owner or an
-    approver passes."""
-    owners = project_owners(job)
-    if owners and not may_approve(user) and owners != {user}:
-        raise HTTPException(403, "a project's plan review requires its owner or an approver")
+    of a project's run is the project's approval gate, which its owner
+    passes."""
+    if not may_change(user, project_owners(job)):
+        raise HTTPException(403, "a project's plan review requires its owner")
     return plan_decision(job, body.decision, body.comments, user)
 
 
@@ -1913,30 +1785,20 @@ class ModelServer(BaseModel):
     kind: Literal["aiprover", "general", "hosted"] = "general"
 
 
-def server_admin(request: Request) -> str:
-    """Whoever may sign in or add model servers: with authentication, an
-    administrator; without, a connection from this machine or the socket
-    of a per-user server (no client address)."""
-    # A reverse proxy on this machine makes every visitor's connection local;
-    # its forwarded requests need an administrator's token.
+def is_local(request: Request) -> bool:
+    """Whether a request comes from this machine or the socket of a per-user
+    server (no client address). A reverse proxy on this machine makes every
+    visitor's connection local, so a forwarded request is not."""
     forwarded = any(name in request.headers for name in ("x-forwarded-for", "forwarded"))
-    if AUTH_REQUIRED or forwarded or request.client and request.client.host not in (
-        "127.0.0.1",
-        "::1",
-    ):
-        return approver(request)
+    return not forwarded and (not request.client or request.client.host in ("127.0.0.1", "::1"))
+
+
+def machine_only(request: Request) -> str:
+    """A user who signs in to a service or adds a model server, which the
+    server's account keeps for every run: only from this machine."""
+    if not is_local(request):
+        raise HTTPException(403, "sign-ins and model servers are managed from the server's machine")
     return current_user(request)
-
-
-def served_models(url: str, api_key: str) -> list[str]:
-    """The model ids a server reports, which also shows that it answers."""
-    headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
-    call = urllib.request.Request(f"{url}/models", headers=headers)
-    try:
-        with urllib.request.urlopen(call, timeout=15) as reply:
-            return [entry["id"] for entry in json.load(reply)["data"]]
-    except (OSError, ValueError, KeyError, TypeError) as error:
-        raise HTTPException(400, f"{url}/models: {error}") from error
 
 
 class Secret(BaseModel):
@@ -1957,18 +1819,18 @@ async def refuse_unmigrated(request: Request, error: project_file.Unmigrated):
 
 
 @app.get("/api/accounts/{service}")
-def read_account(service: Service, user: str = Depends(server_admin)) -> dict:
+def read_account(service: Service, user: str = Depends(machine_only)) -> dict:
     return {"account": accounts.account(service, fresh=True)}
 
 
 @app.post("/api/accounts/{service}/sign-in")
-def start_sign_in(service: Service, user: str = Depends(server_admin)) -> dict:
+def start_sign_in(service: Service, user: str = Depends(machine_only)) -> dict:
     """Start the service's own sign-in; the page shows where it continues."""
     return accounts.start(service)
 
 
 @app.post("/api/accounts/claude/code")
-def finish_sign_in(body: Secret, user: str = Depends(server_admin)) -> dict:
+def finish_sign_in(body: Secret, user: str = Depends(machine_only)) -> dict:
     accounts.finish(body.value)
     return {"account": accounts.account("claude")}
 
@@ -1977,14 +1839,17 @@ def finish_sign_in(body: Secret, user: str = Depends(server_admin)) -> dict:
 
 @app.post("/api/model-servers", status_code=201)
 def add_model_server(
-    body: ModelServer, user: str = Depends(server_admin)
+    body: ModelServer, user: str = Depends(machine_only)
 ) -> dict:
     """Add a server after checking that it answers."""
     if not model_servers.SERVER_NAME.fullmatch(body.name):
         raise HTTPException(400, "a name has letters, digits, - and _")
     url = body.url.rstrip("/")
     api_key = body.api_key.strip()
-    served = served_models(url, api_key)
+    try:
+        served = model_servers.served_models(url, api_key)
+    except model_servers.PROBE_ERRORS as error:
+        raise HTTPException(400, f"{url}/models: {error}") from error
     model = body.model or next(iter(served), "")
     if model not in served:
         raise HTTPException(
@@ -1996,7 +1861,7 @@ def add_model_server(
 
 
 @app.delete("/api/model-servers/{name}")
-def remove_model_server(name: str, user: str = Depends(server_admin)) -> dict:
+def remove_model_server(name: str, user: str = Depends(machine_only)) -> dict:
     if name not in model_servers.custom_servers():
         raise HTTPException(404, f"unknown model server {name}")
     server = {"provider": "custom", "model": name, "effort": ""}
@@ -2008,48 +1873,43 @@ def remove_model_server(name: str, user: str = Depends(server_admin)) -> dict:
 
 
 @app.get("/api/projects")
-def list_projects(
-    user: str = Depends(current_user), page: str = DEFAULT_PAGE
-) -> list[dict]:
+def list_projects(user: str = Depends(current_user)) -> list[dict]:
     """The projects, newest first, with the runs that belong to none as
     projects of one goal (`kind` "run"); each with its mode, phase, activity,
     approval gate, task counts, spending, and last activity."""
-    projects = []
-    if not page_of(page, user).own_runs or PER_USER:
-        jobs = store.jobs()
-        projects = [project_view(PROJECTS_DIR / name, "", jobs) for name in project_file.names()]
-        for account in other_users():
-            folder = USERS_DIR / account / "data" / "projects"
-            jobs = user_jobs(account)
-            projects += [
-                project_view(folder / name, account, jobs)
-                for name in project_file.names(folder)
-                if PROJECT_NAME.fullmatch(name)
-            ]
+    jobs = store.jobs()
+    projects = [project_view(PROJECTS_DIR / name, "", jobs) for name in project_file.names()]
+    for account in other_users():
+        folder = USERS_DIR / account / "data" / "projects"
+        jobs = user_jobs(account)
+        projects += [
+            project_view(folder / name, account, jobs)
+            for name in project_file.names(folder)
+            if PROJECT_NAME.fullmatch(name)
+        ]
     hidden = set(read_json(HIDDEN_PROJECTS).get("names", []))
     for project in projects:
         project["hidden"] = project["name"] in hidden
     claimed = {e["job"]["run_id"] for p in projects for e in p["members"] + p["runs"] if e["job"]}
     projects += [
         {key: value for key, value in run_project(job).items() if key not in ("tasks", "ledger")}
-        for job in visible_jobs(user, page)
+        for job in visible_jobs(user)
         if job["run_id"] not in claimed
     ]
     return sorted(projects, key=lambda project: project["created"], reverse=True)
 
 
 @app.get("/api/projects/{name}")
-def get_project(name: str, user: str = Depends(current_user), page: str = DEFAULT_PAGE) -> dict:
+def get_project(name: str, user: str = Depends(current_user)) -> dict:
     """A project with its goal, settings, phase, activity, approval gate,
     tasks (explore, formalize, review, or write), and ledger; a run that
     belongs to no project, by its id, as a project of one goal."""
-    shown = page_of(page, user)
     try:
-        folder = project_path(name, user, shown)
+        folder = project_path(name, user)
     except HTTPException:
         job = find_job(name)
         if job is None or visible_owner(user) not in (None, job["owner"]):
-            raise HTTPException(404, f"no project or run {name} on this page")
+            raise HTTPException(404, f"no project or run {name}")
         return run_project(job)
     project = project_file.load(folder.name, folder.parent)
     view = project_view(folder, project_account(folder), project=project)
@@ -2083,10 +1943,10 @@ def ledger_view(project: dict, tasks: list[dict]) -> list[dict]:
 
 
 @app.get("/api/approvals")
-def list_approvals(user: str = Depends(current_user), page: str = DEFAULT_PAGE) -> list[dict]:
+def list_approvals(user: str = Depends(current_user)) -> list[dict]:
     """The approval queue across projects: each project whose approval gate
     waits on a run's plan or on a complete argument, longest waiting first."""
-    waiting = [p for p in list_projects(user, page) if p["gate"] and not p["hidden"]]
+    waiting = [p for p in list_projects(user) if p["gate"] and not p["hidden"]]
     return [{key: p.get(key) for key in ("kind", "name", "title", "mode", "gate", "spent_usd",
                                          "last_activity", "owner")}
             for p in sorted(waiting, key=lambda p: p["last_activity"])]  # fmt: skip
@@ -2117,19 +1977,16 @@ def parse(model, body: dict):
 def create_project(
     body: dict,
     user: str = Depends(current_user),
-    page: Page = Depends(page_of),
 ) -> dict:
     """A project from the form of the page (UnifiedProject, whose goal is a
     kind and its fields)."""
     bounded(body)
-    return create_unified(parse(UnifiedProject, body), user, page)
+    return create_unified(parse(UnifiedProject, body), user)
 
 
-def new_project(body: NewProject, user: str, page: Page) -> dict:
+def new_project(body: NewProject, user: str) -> dict:
     """The record of a new project of `user`, on a new library (written
     here), named after its title; the caller saves it."""
-    if page.own_runs and not PER_USER:
-        raise HTTPException(403, "this page has no projects")
     name = re.sub(r"[^a-z0-9]+", "_", body.title.lower()).strip("_")
     library = LIBRARY_DIR / (body.library or f"{name}.lean")
     if not name or project_file.path(name).exists():
@@ -2148,7 +2005,7 @@ def new_project(body: NewProject, user: str, page: Page) -> dict:
             )
         if release == DEFAULT_LEAN_RELEASE:
             release = ""
-    if body.gpu_group not in page.gpu_groups:
+    if body.gpu_group not in OFFERED_GROUPS:
         raise HTTPException(400, f"unknown GPU group {body.gpu_group!r}")
     if release and not releases.is_installed(release):
         raise HTTPException(400, f"Lean {release} is not installed")
@@ -2158,14 +2015,6 @@ def new_project(body: NewProject, user: str, page: Page) -> dict:
         check_group(
             body.gpu_group, models.validate({"subagent": selection["subagent"]})
         )
-    if body.service == "codex":
-        choice = {
-            "provider": "codex",
-            "model": DEFAULT_CODEX_MODEL,
-            "effort": "high",
-        }
-        for role in ("orchestrator", "checker", "reviewer", "writer"):
-            selection[role] = choice
     LIBRARY_DIR.mkdir(exist_ok=True)
     PROJECTS_DIR.mkdir(parents=True, exist_ok=True)
     if not body.library:
@@ -2228,11 +2077,28 @@ class Explore(BaseModel):
     referee: bool = True
 
 
+# Spending limits in USD; None is no limit. An autopilot counts each round
+# at its limit, so a budget needs a limit per round.
+TaskLimit = Annotated[float | None, Field(gt=0, le=MAX_TASK_USD)]
+BudgetLimit = Annotated[float | None, Field(gt=0, le=MAX_AUTOPILOT_USD)]
+
+
+def check_budget(usd: float | None, per_task: float | None) -> None:
+    if usd is not None and per_task is None:
+        raise ValueError("a budget needs a limit per task")
+
+
 class Budget(BaseModel):
-    usd: float = Field(0, ge=0, le=MAX_AUTOPILOT_USD)  # of the autopilot
-    per_task_usd: float = Field(20, gt=0, le=MAX_TASK_USD)
+    usd: BudgetLimit = 100  # of the autopilot
+    per_task_usd: TaskLimit = project_file.TASK_USD
     parallel: int = Field(1, ge=1, le=4)
+    idle: int = Field(3, ge=1, le=10)  # rounds without progress before it stops
     autopilot: bool = False
+
+    @model_validator(mode="after")
+    def check(self):
+        check_budget(self.usd if self.autopilot else None, self.per_task_usd)
+        return self
 
 
 class UnifiedProject(BaseModel):
@@ -2253,7 +2119,7 @@ class UnifiedSettings(BaseModel):
     approval_gate: bool | None = None
     explore: Explore | None = None
     models: ModelChoice | None = None
-    task_usd: float | None = Field(None, gt=0, le=MAX_TASK_USD)
+    task_usd: TaskLimit = None  # changed only when given; null is no limit
     # Of the Formalize runs started from now on.
     gpu_group: str | None = None
     lean_release: str | None = None
@@ -2264,13 +2130,13 @@ class UnifiedSettings(BaseModel):
 DEFAULT_ROLES = ("orchestrator", "checker", "reviewer", "writer")
 
 
-# The roles of the sessions of Explore and Review (project_tasks.session_model).
+# The roles of the sessions of Explore and Review (project_tasks.session_choice).
 SESSION_ROLES = ("explorer", "referee")
 
 
 def selection_of(choice: ModelChoice) -> tuple[dict, dict]:
     """The selection of the run roles that `choice` names, and the models of
-    the session roles (a Claude or Codex model each), checked."""
+    the session roles, checked."""
     def chosen(text: str) -> dict:
         provider, _, model = text.partition("/")
         return {"provider": provider, "model": model}
@@ -2279,8 +2145,6 @@ def selection_of(choice: ModelChoice) -> tuple[dict, dict]:
     sessions = {}
     for role, text in choice.overrides.items():
         if role in SESSION_ROLES:
-            if text and chosen(text)["provider"] not in ("claude", "codex"):
-                raise HTTPException(400, f"{role}: a session runs on a Claude or Codex model")
             sessions |= {role: chosen(text)} if text else {}
         elif role not in models.SELECTABLE_ROLES or role == "subagent":
             raise HTTPException(400, f"unknown role {role!r}")
@@ -2301,20 +2165,16 @@ def selection_of(choice: ModelChoice) -> tuple[dict, dict]:
     return selection, sessions
 
 
-def create_unified(body: UnifiedProject, user: str, page: Page) -> dict:
-    """A project from the form of the current page, owned by `user`: its goal
+def create_unified(body: UnifiedProject, user: str) -> dict:
+    """A project from the page's form, owned by `user`: its goal
     as members (mode autoformalize, a dataset problem, or several results)
     and, in mode prove, as the open statement `goal`; with `start`, its first
-    task (or its autopilot) or, in mode autoformalize, Formalize. A user who
-    is no approver starts within a user's cap and sets no autopilot."""
-    within_cap(user, body.budget.per_task_usd, "a task's limit")
-    if body.budget.autopilot and body.budget.usd and not may_approve(user):
-        raise HTTPException(403, "an autopilot's budget requires an approver")
+    task (or its autopilot) or, in mode autoformalize, Formalize."""
     goal, given = body.goal, body.mode == "autoformalize"
     if given and goal.kind != "dataset" and not goal.proof.strip():
         raise HTTPException(400, "autoformalize needs the informal proof to follow")
     selection, sessions = selection_of(body.models)
-    row = read_dataset(page).get(goal.problem) if goal.kind == "dataset" else {}
+    row = read_dataset().get(goal.problem) if goal.kind == "dataset" else {}
     if row is None:
         raise HTTPException(400, f"unknown problem {goal.problem}")
     text = {"statement": goal.statement, "dataset": row.get("informal_statement", ""),
@@ -2331,14 +2191,12 @@ def create_unified(body: UnifiedProject, user: str, page: Page) -> dict:
         "members": [{"uuid": m.name, "role": "main", "statement": m.statement, "proof": proof}
                     for m in goal.members],
     }[goal.kind]  # fmt: skip
-    service = selection.get("orchestrator", {}).get("provider")
     subagent = selection.get("subagent")
     project = new_project(NewProject(
-        title=body.title, goal=text, gpu_group=body.gpu_group or page.gpu_groups[0],
+        title=body.title, goal=text, gpu_group=body.gpu_group or OFFERED_GROUPS[0],
         lean_release=body.lean_release,
         library=body.library, mode=body.mode,
-        service=service if service in ("claude", "codex") else "claude",
-        subagent=Selection(**subagent) if subagent else None), user, page)  # fmt: skip
+        subagent=Selection(**subagent) if subagent else None), user)  # fmt: skip
     budget = body.budget
     gate = body.mode == "prove" if body.approval_gate is None else body.approval_gate
     release = {"lean_release": project["selection"]["lean_release"]} if project["selection"].get("lean_release") else {}
@@ -2350,9 +2208,9 @@ def create_unified(body: UnifiedProject, user: str, page: Page) -> dict:
         project["formal_statement"] = goal.formal_statement
     # An autopilot spends without a person, so it is set only when the
     # project starts.
-    if budget.autopilot and budget.usd and body.start:
+    if budget.autopilot and body.start:
         project["autopilot"] = {"usd": budget.usd, "round_usd": budget.per_task_usd, "parallel": budget.parallel,
-                                "idle": 3, "since": time.time(), "by": user}  # fmt: skip
+                                "idle": budget.idle, "since": time.time(), "by": user}  # fmt: skip
     if not given:
         project_ledger.add(project, "open", "goal", text, "")
     project_file.save(project)
@@ -2367,70 +2225,54 @@ def start_project(name: str, user: str) -> list[str]:
     if project["mode"] == "autoformalize":
         return formalize_project(name, user)
     if project.get("autopilot"):
-        require_sign_in({"orchestrator": {"provider": project.get("service", "claude")}})
+        require_sign_in(autopilot_selection(project))
         return schedule(name)
     explore = project["settings"]["explore"]
     question = autopilot.ROUND_QUESTION.format(name="goal", reason=project.get("goal", ""))
     task = begin_task(name, Task(kind="explore", question=question, agents=explore["agents"],
                                  referee=explore["referee"],
-                                 max_usd=project["settings"].get("task_usd", 20)))  # fmt: skip
+                                 max_usd=project["settings"].get("task_usd", project_file.TASK_USD)))  # fmt: skip
     return [task["id"]]
 
 
-def task_user(request: Request) -> str:
-    """An approver, for spending beyond a project's own (an autopilot's
-    budget, an import, hiding a project)."""
-    return approver(request) if AUTH_REQUIRED else current_user(request)
+def autopilot_selection(project: dict) -> dict:
+    """The choices of an autopilot's work: its sessions and, when a round
+    writes the paper, the writer and reviewer."""
+    try:
+        papers = {role: {"provider": agent["backend"]}
+                  for role, agent in project_file.paper_agents(project).items()}
+    except ValueError as error:  # a model server the project chose is gone
+        raise HTTPException(409, str(error)) from error
+    # Its Review rounds always have a referee and a curator.
+    return session_selection(project, referee=True) | papers
 
 
-# What a user who is no approver may spend at once: a task's or a run's limit.
-USER_TASK_USD = project_file.TASK_USD
-
-
-def within_cap(user: str, usd: float | None, what: str) -> None:
-    """Refuse a limit above USER_TASK_USD to a user who is no approver."""
-    if usd is not None and usd > USER_TASK_USD and not may_approve(user):
-        raise HTTPException(403, f"{what} above {USER_TASK_USD} USD requires an approver")
-
-
-def known_project(
-    name: str,
-    user: str = Depends(current_user),
-    page: Page = Depends(page_of),
-) -> str:
-    if (
-        (page.own_runs and not PER_USER)
-        or not PROJECT_NAME.fullmatch(name)
-        or not project_file.path(name).exists()
-    ):
+def known_project(name: str) -> str:
+    if not PROJECT_NAME.fullmatch(name) or not project_file.path(name).exists():
         raise HTTPException(404, f"unknown project {name}")
     return name
 
 
 def project_user(name: str = Depends(known_project), user: str = Depends(current_user)) -> str:
-    """Who changes a project, starts its work, and passes its gate: its owner
-    or an approver. To other users it is read-only."""
-    if not may_approve(user) and project_file.load(name).get("owner") != user:
-        raise HTTPException(403, "only the project's owner or an approver changes it")
+    """Who changes a project, starts its work, and passes its gate: with
+    authentication, its owner. To other users it is read-only."""
+    if not may_change(user, {project_file.load(name).get("owner")}):
+        raise HTTPException(403, "only the project's owner changes it")
     return user
 
 
-def project_path(
-    name: str,
-    user: str = Depends(current_user),
-    page: Page = Depends(page_of),
-) -> Path:
-    """The folder of a project this page may read. A project of an account's
-    server is read on a page that lists user servers, by a user who sees
-    that account's runs, and only through files inside the account's folder
-    (its server may link them to the shared server's)."""
+def project_path(name: str, user: str = Depends(current_user)) -> Path:
+    """The folder of a project `user` may read. A project of an account's
+    server is read by a user who sees that account's runs, and only through
+    files inside the account's folder (its server may link them to the
+    shared server's)."""
     account, separator, local = name.rpartition(":")
     if not separator:
-        return PROJECTS_DIR / known_project(name, user, page)
+        return PROJECTS_DIR / known_project(name)
     home = USERS_DIR / account
     folder = home / "data" / "projects"
     files = (project_file.path(local, folder), folder / local / "ledger.jsonl")
-    if (not page.user_servers or visible_owner(user) not in (None, account)
+    if (visible_owner(user) not in (None, account)
             or account not in other_users() or not PROJECT_NAME.fullmatch(local)
             or not files[0].exists()
             or any(f.exists() and not f.resolve().is_relative_to(home.resolve()) for f in files)):  # fmt: skip
@@ -2440,7 +2282,8 @@ def project_path(
 
 @app.post("/api/projects/{name}/source", status_code=201)
 async def upload_source(
-    file: str, request: Request, name: str = Depends(known_project)
+    file: str, request: Request, name: str = Depends(known_project),
+    user: str = Depends(project_user),
 ) -> dict:
     """Add the body, a paper or a zip of its files, to the project's source."""
     body = await read_body(request, "source", MAX_SOURCE_BYTES)
@@ -2516,15 +2359,13 @@ def check_extras(project: dict, extras: list[str]) -> None:
 @app.put("/api/projects/{name}/settings")
 def set_project_settings(
     body: dict, name: str = Depends(known_project), user: str = Depends(project_user),
-    page: str = DEFAULT_PAGE,
 ) -> dict:
-    """The approval gate, Explore's agents and referee, the limit of a task
-    (within a user's cap), the models of the roles and sessions, and the GPU
+    """The approval gate, Explore's agents and referee, the limit of a task,
+    the models of the roles and sessions, and the GPU
     group, Lean release, and run settings of the runs started from now on,
     checked as a run's are (run_change)."""
     bounded(body)
     body = parse(UnifiedSettings, body)
-    within_cap(user, body.task_usd, "a task's limit")
     project = project_file.load(name)
     runs = None
     if body.models or any(v is not None for v in (body.gpu_group, body.lean_release, body.run)):
@@ -2534,7 +2375,7 @@ def set_project_settings(
         runs = run_change(Submission(
             **selection, gpu_group=body.gpu_group or project.get("gpu_group") or model_servers.DEFAULT_GROUP,
             lean_release=release if body.lean_release is None else body.lean_release,
-            settings=project["settings"]["run"] if body.run is None else body.run, page=page), user)  # fmt: skip
+            settings=project["settings"]["run"] if body.run is None else body.run), user)  # fmt: skip
 
     def change(project: dict) -> None:
         if runs:
@@ -2542,7 +2383,7 @@ def set_project_settings(
         settings = project["settings"]
         if body.approval_gate is not None:
             settings |= {"approval_gate": body.approval_gate, "gate_by": user}
-        if body.task_usd is not None:
+        if "task_usd" in body.model_fields_set:
             settings["task_usd"] = body.task_usd
         if body.explore:
             settings["explore"] = body.explore.model_dump()
@@ -2558,7 +2399,7 @@ def run_change(body: Submission, user: str):
     settings of a run submission, checked as a run's are; the results it
     starts from now on take them, while started results keep theirs, and the
     lifecycle sets the mode of the runs."""
-    _, run_settings = run_configuration(body, page_of(body.page, user))
+    _, run_settings = run_configuration(body)
     release = run_settings.pop("lean_release", "")
     run_settings.pop("mode", None)
     roles = {
@@ -2573,16 +2414,12 @@ def run_change(body: Submission, user: str):
             built = libraries.release(library)
             if (release or DEFAULT_LEAN_RELEASE) != built:
                 raise HTTPException(400, f"the project's library is built on Lean {built}")
-        orchestrator = roles.get("orchestrator", {}).get("provider")
         project |= {
             "selection": roles | ({"lean_release": release} if release else {}),
             "gpu_group": body.gpu_group,
             "settings": project["settings"] | {"run": run_settings},
             "paper_search": bool(run_settings.get("paper_search")),
         }
-        # Explore and review sessions run on the orchestrator's service.
-        if orchestrator in ("claude", "codex"):
-            project["service"] = orchestrator
 
     return change
 
@@ -2629,7 +2466,7 @@ class Task(BaseModel):
     # "check", a referee of one claim, is archived with decisions on claims.
     kind: Literal["explore", "review", "write", "formalize"]
     question: str = Field("", max_length=MAX_TEXT_CHARS)
-    max_usd: float = Field(20, gt=0, le=MAX_TASK_USD)
+    max_usd: TaskLimit = project_file.TASK_USD
     blueprint: bool = False  # the report's theorems replace the unstarted ones
     after: str = Field("", pattern=rf"^({TASK_ID.pattern})?$")  # the task it continues
     # Tasks that continue an open explore task on its cruxes, within its limit.
@@ -2645,23 +2482,22 @@ def start_task(
     user: str = Depends(project_user),
 ) -> dict:
     """Start a task: explore (its agents and referee), a strategy review, or
-    the paper (write), on the project's service, one at a time, within a
-    user's cap; or formalize, which submits the project's results without a
+    the paper (write), on the project's selected models, one at a time, each
+    within the task's spending limit; or formalize, which submits the project's results without a
     run."""
     if body.kind == "formalize":
         started = formalize_project(name, user)
         if not started:
             raise HTTPException(409, "the project has no result to formalize")
         return {"kind": "formalize", "started": started}
-    within_cap(user, body.max_usd, "a task's limit")
     return begin_task(name, body)
 
 
 def formalize_project(name: str, user: str, argument: bool = False) -> list[str]:
-    """Start Formalize at the request of `user`, the owner or an approver
+    """Start Formalize at the request of `user`, the owner
     (autopilot.formalize); a refused submission returns its error."""
     try:
-        submit = project_submit(project_file.load(name)["owner"], user)
+        submit = project_submit(project_file.load(name)["owner"])
         return autopilot.formalize(name, submit, find_job, worker.cancel, argument)
     except ValueError as error:
         raise HTTPException(409, str(error))
@@ -2671,17 +2507,20 @@ def begin_task(name: str, body: Task) -> dict:
     """Start a task of project_tasks.py in its own process."""
     project = project_file.load(name)
     if body.kind == "write":
-        require_sign_in({role: {"provider": agent["backend"]}
-                         for role, agent in project_file.paper_agents(project).items()})  # fmt: skip
+        try:
+            agents = project_file.paper_agents(project)
+        except ValueError as error:
+            raise HTTPException(409, str(error)) from error
+        require_sign_in({role: {"provider": agent["backend"]} for role, agent in agents.items()})
     else:
-        require_sign_in({"orchestrator": {"provider": project.get("service", "claude")}})
+        require_sign_in(session_selection(project, referee=body.kind == "review" or body.referee))
     task_id = project_file.new_task_id(name)
     follow_ups = body.follow_ups if body.kind == "explore" else 0
     task = body.model_dump() | {
         "id": task_id, "state": "running", "started": time.time(), "follow_ups": follow_ups,
     }
     # The rounds of a task with follow-ups share its limit equally.
-    if follow_ups:
+    if follow_ups and body.max_usd is not None:
         task |= {"chain_usd": body.max_usd,
                  "max_usd": round(body.max_usd / (follow_ups + 1), 2)}
 
@@ -2705,7 +2544,7 @@ def project_run_action(
     name: str = Depends(known_project), user: str = Depends(project_user),
 ) -> dict:
     """Cancel, resume, or write the documents of a Formalize run of the
-    project, as its owner or an approver, by the rules of a run's own
+    project, as its owner, by the rules of a run's own
     actions (a person's cancel turns the project's gate on)."""
     project = project_file.load(name)
     job = find_job(run_id)
@@ -2736,32 +2575,45 @@ def request_changes(body: Changes, name: str = Depends(known_project),
 
 
 class Autopilot(BaseModel):
-    usd: float = Field(ge=0, le=MAX_AUTOPILOT_USD)  # 0 stops the autopilot
-    round_usd: float = Field(20, gt=0, le=MAX_TASK_USD)
+    usd: BudgetLimit
+    round_usd: TaskLimit = project_file.TASK_USD
     parallel: int = Field(1, ge=1, le=4)  # rounds at once
     idle: int = Field(3, ge=1, le=10)  # rounds without progress before it stops
+
+    @model_validator(mode="after")
+    def check(self):
+        check_budget(self.usd, self.round_usd)
+        return self
 
 
 @app.put("/api/projects/{name}/autopilot")
 def set_autopilot(body: Autopilot, name: str = Depends(known_project),
-                  user: str = Depends(task_user)) -> dict:  # fmt: skip
-    """Approve a budget within which the project starts its rounds
+                  user: str = Depends(project_user)) -> dict:  # fmt: skip
+    """Set a budget within which the project starts its rounds
     (orchestrator/autopilot.py), and start the first; running rounds finish."""
     project = project_file.load(name)
-    require_sign_in({"orchestrator": {"provider": project.get("service", "claude")}})
+    require_sign_in(autopilot_selection(project))
 
     def change(project: dict) -> None:
-        # A budget approved again keeps counting what the autopilot spent,
-        # and one turned off leaves what it would start to an approver.
+        # A budget set again keeps counting what the autopilot spent.
         earlier = project.pop("autopilot", None) or {}
-        if body.usd:
-            project["autopilot"] = body.model_dump() | {
-                "since": earlier.get("since", time.time()), "spent": earlier.get("spent", 0), "by": user}
-        else:
-            project_file.stop_autopilot(project, "")
+        project["autopilot"] = body.model_dump() | {
+            "since": earlier.get("since", time.time()), "spent": earlier.get("spent", 0), "by": user}
 
     project_file.update(name, change)
-    return {"started": schedule(name) if body.usd else []}
+    return {"started": schedule(name)}
+
+
+@app.delete("/api/projects/{name}/autopilot")
+def stop_autopilot(name: str = Depends(known_project), user: str = Depends(project_user)) -> dict:
+    """Turn the autopilot off; it leaves what it would start to the owner."""
+
+    def change(project: dict) -> None:
+        project.pop("autopilot", None)
+        project_file.stop_autopilot(project, "")
+
+    project_file.update(name, change)
+    return {"started": []}
 
 
 
@@ -2942,7 +2794,7 @@ def free_name(taken, base: str) -> str:
     return name
 
 
-def restore_project(upload, user: str, page: str) -> str:
+def restore_project(upload, user: str) -> str:
     """Add a project from its export under a free name: its library (kept
     under its name if the same file is already there, else renamed), tasks
     and source files, and its runs as imported runs in its group, which
@@ -2999,7 +2851,7 @@ def restore_project(upload, user: str, page: str) -> str:
                 folder.mkdir(parents=True, exist_ok=True)
                 shutil.move(root / part, folder / part)
         project["source"] = str((folder / "source").relative_to(HOME_DIR)) if (folder / "source").is_dir() else ""
-        restored = {run.name: restore_folder(run, user, page, title) for run in runs}
+        restored = {run.name: restore_folder(run, user, title) for run in runs}
         # A result whose run the archive lacks has none on this server.
         # An imported project spends nothing on its own, and reports nothing
         # of runs it did not start here.
@@ -3033,21 +2885,25 @@ def restore_project(upload, user: str, page: str) -> str:
 @app.post("/api/projects/import", status_code=201)
 async def import_project(
     request: Request,
-    user: str = Depends(task_user),
-    page: str = DEFAULT_PAGE,
+    user: str = Depends(current_user),
 ) -> dict:
-    """Add a project from a zip of its export (the body); it decides what
-    may run, so it needs an approver."""
-    if page_of(page, user).own_runs and not PER_USER:
-        raise HTTPException(404, "this page has no projects")
+    """Add a project from a zip of its export (the body)."""
     with await stream_upload(request, "project archive") as upload:
-        name = await asyncio.to_thread(restore_project, upload, user, page)
+        name = await asyncio.to_thread(restore_project, upload, user)
     return {"name": name}
+
+
+def hidable(name: str, folder: Path = Depends(project_path), user: str = Depends(current_user)) -> str:
+    """A project its owner may hide; one of an account's server only leaves
+    this server's list, so any user who reads it may hide it."""
+    if ":" not in name and not may_change(user, {project_file.load(name).get("owner")}):
+        raise HTTPException(403, "only the project's owner hides it")
+    return name
 
 
 def set_project_hidden(name: str, hidden: bool) -> dict:
     """Leave a project out of the page's list, or show it again; nothing of
-    the project changes, so one of a user's server can be hidden too."""
+    the project changes."""
     with open(HIDDEN_PROJECTS.with_suffix(".lock"), "w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         names = set(read_json(HIDDEN_PROJECTS).get("names", []))
@@ -3057,9 +2913,9 @@ def set_project_hidden(name: str, hidden: bool) -> dict:
 
 
 @app.post("/api/projects/{name}/hide")
-def hide_project(name: str, folder: Path = Depends(project_path), user: str = Depends(task_user)) -> dict:
-    """Hide a project, which an approver does; one of this server stops its
-    autopilot, as any stop does (project.stop_autopilot)."""
+def hide_project(name: str = Depends(hidable)) -> dict:
+    """Hide a project; one of this server stops its autopilot, as any stop
+    does (project.stop_autopilot)."""
     pilot = project_file.load(name).get("autopilot") if ":" not in name else None
     if pilot and not pilot.get("stopped"):
         project_file.update(name, lambda p: project_file.stop_autopilot(p, "Paused when the project was hidden."))
@@ -3067,7 +2923,7 @@ def hide_project(name: str, folder: Path = Depends(project_path), user: str = De
 
 
 @app.post("/api/projects/{name}/unhide")
-def unhide_project(name: str, folder: Path = Depends(project_path), user: str = Depends(task_user)) -> dict:
+def unhide_project(name: str = Depends(hidable)) -> dict:
     return set_project_hidden(name, False)
 
 
@@ -3134,31 +2990,22 @@ def project_paper(
     return FileResponse(paper, media_type=text)
 
 
-def project_submit(owner: str, decided_by: str):
+def project_submit(owner: str):
     """The submission of a project's Formalize runs, by the server on the
-    project's behalf and in its owner's name, without a page or capacity
-    check. A run is approved beforehand when the person who decided the
-    spending (`decided_by`: who approved, set the autopilot, or set the gate)
-    may approve runs, or is the owner and the run's limit is within a user's
-    (USER_TASK_USD); otherwise it awaits an approval."""
+    project's behalf and in its owner's name, without a capacity check."""
     def submit(body: dict) -> dict:
         source = body.pop("source_dir", "")
-        within = decided_by == owner and body["settings"]["max_hosted_usd"] <= USER_TASK_USD
-        approved = decided_by if decided_by and (may_approve(decided_by) or within) else ""
-        return queue_run(Submission(**body | {"page": "dev"}), owner, PAGES["dev"], approved, source)
+        return queue_run(Submission(**body), owner, source)
 
     return submit
 
 
 def schedule(name: str) -> list[str]:
-    """Carry a project forward (autopilot.schedule). The runs it starts were
-    decided by whoever set the autopilot, if it is on, else the gate."""
+    """Carry a project forward (autopilot.schedule)."""
     if project_file.earlier(name):
         return []
     project = project_file.load(name)
-    pilot = project.get("autopilot") or {}
-    decided = pilot.get("by", "") if pilot and not pilot.get("stopped") else project["settings"].get("gate_by", "")
-    return autopilot.schedule(name, task_environment(project), project_submit(project["owner"], decided),
+    return autopilot.schedule(name, task_environment(project), project_submit(project["owner"]),
                               find_job, worker.cancel)  # fmt: skip
 
 
@@ -3246,7 +3093,7 @@ def lean_releases(user: str = Depends(current_user)) -> dict:
 
 @app.post("/api/lean-releases/{release}/install")
 def install_lean_release(
-    release: str, user: str = Depends(server_admin)
+    release: str, user: str = Depends(machine_only)
 ) -> dict:
     """Start the download of a Lean release with its matching packages."""
     if not releases.matching_tags(release, package_tags()):
@@ -3280,31 +3127,6 @@ def hide_run(job: dict = Depends(own_job)) -> dict:
 def unhide_run(job: dict = Depends(own_job)) -> dict:
     store.update(job["run_id"], hidden=0)
     return describe(store.get(job["run_id"]))
-
-
-@app.post("/api/runs/{run_id}/approve")
-def approve_run(run_id: str, user: str = Depends(approver)) -> dict:
-    job = store.get(run_id)
-    if job is None or job["state"] != "awaiting_approval":
-        raise HTTPException(409, "run is not awaiting approval")
-    before = job.get("options")
-    options = modernize(json.loads(before or "{}"))
-    pending = options.pop("pending_max_hosted_usd", None)
-    if pending is not None:
-        # The approval covers the limit a resumption asked for.
-        options["max_hosted_usd"] = pending
-        store.update(run_id, options=json.dumps(options))
-    if not worker.approve(run_id, user):
-        store.update(run_id, options=before)
-        raise HTTPException(409, "run is not awaiting approval")
-    return describe(store.get(run_id))
-
-
-@app.post("/api/runs/{run_id}/reject")
-def reject_run(run_id: str, user: str = Depends(approver)) -> dict:
-    if not worker.reject(run_id, user):
-        raise HTTPException(409, "run is not awaiting approval")
-    return describe(store.get(run_id))
 
 
 @app.get("/api/runs/{run_id}/blueprint")
@@ -3379,7 +3201,10 @@ def model_label(spec: dict, version: str) -> str:
         and spec.get("model") == "aiprover"
     ):
         return models.AIPROVER_VERSIONS.get(version, "AIProver")
-    info = models.CLAUDE_MODELS.get(spec.get("model"))
+    info = next(
+        (catalog[spec["model"]] for catalog in models.SERVICE_MODELS.values() if spec.get("model") in catalog),
+        None,
+    )
     label = info["label"] if info else spec.get("model", "?")
     return (
         f"{label} ({spec['effort']} reasoning)" if spec.get("effort") else label

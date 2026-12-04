@@ -78,19 +78,19 @@ follows from its memory and processors; `AIPROVER_MAX_HOSTED`,
 `AIPROVER_LEAN_MB` override it. `QUERY_SERVER_MAX_RUNS` (default 2) bounds
 the runs in progress per GPU group.
 
-The web server shows a landing page at `/`, the page of projects at `/user`,
-which offers the persistent group, and at `/dev`, which offers every GPU
-group, model, and dataset, and the Guide at `/guide`. Without authentication
+The web server shows a landing page at `/`, the page of projects at
+`/projects`, which offers every GPU group, model, and dataset, and the Guide
+at `/guide`. Without authentication
 the server answers only requests from its own machine under an IP address or a
 single-label host name such as `localhost`; further names that it answers are
 listed in `QUERY_SERVER_HOSTS`, and requests that another site's page sends
 are refused. With `QUERY_SERVER_AUTH=on`, every request carries a token of
-`configs/server/tokens.json` (`configs/server/tokens.example.json`), runs
-await approval, and only the users listed in `QUERY_SERVER_ADMINS` open
-`/dev`, approve runs, start project tasks, decide a project's approval gate,
-sign in, and add model servers. The runs that a project's autopilot or its
-lifecycle starts are submitted by the server on the project's behalf, since an
-administrator approved their spending with the budget or the gate.
+`configs/server/tokens.json` (`configs/server/tokens.example.json`), and
+each user sees and changes only their own runs and projects. Sign-ins to
+hosted services and model servers are changed only from the server's own
+machine, since every run of the server uses them. The runs that a project's
+autopilot or its lifecycle starts are submitted by the server on the
+project's behalf, in its owner's name.
 
 ## Credentials
 
@@ -107,6 +107,13 @@ already set in the environment takes precedence.
 | Key of the AIProver model server | A file given to `./setup --api-key-file PATH`; the reasoning proxy reads it, and neither the command line nor the harness configuration holds the key |
 | Key of a model server added on the page | Entered once on the page and stored in `state/model_servers/` for the server's account only |
 | Web server tokens | `configs/server/tokens.json` (`configs/server/tokens.example.json`) |
+
+The page detects the models that the server can use: a hosted provider whose
+key is set or whose client is signed in, and the models reported by an
+OpenAI-compatible server on the local ports 8000 (vLLM) and 11434 (Ollama),
+which are added as model servers. The first of these is the default model of
+a new project, and the page remembers the last choice of each role in the
+browser and selects it again.
 
 Each client receives only its own provider's credentials, and the AIProver
 harness, whose agent shell runs outside the Lean sandbox, receives none.

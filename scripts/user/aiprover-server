@@ -188,13 +188,12 @@ launch() {
 tunnel() {
   say "On your own machine (starts the server and holds the tunnel):"
   say "  ssh -t -L $SERVER_PORT:$SOCKET $(id -un)@$HOST_ADDRESS $ROOT/scripts/user/aiprover-server serve"
-  say "then open http://localhost:$SERVER_PORT/user"
+  say "then open http://localhost:$SERVER_PORT/projects"
 }
 
 start() {
   mkdir -p "$HOME_DIR/bin" "$PIDS"
   export PATH="$HOME_DIR/bin:$HOME/.local/bin:$(dirname "$PYTHON"):$ELAN_HOME/bin:$PATH"
-  unset ANTHROPIC_API_KEY OPENAI_API_KEY
   find_services
   check_ports
   prepare
@@ -204,7 +203,6 @@ start() {
     AIPROVER_PERSISTENT_CONFIG="$STATE/aiprover_persistent.toml" \
     AIPROVER_PERSISTENT_PROXY_PORT="$PROXY_PORT" \
     AIPROVER_MAX_PARALLEL="$MAX_PARALLEL" \
-    CLAUDE_AUTH=subscription \
     QUERY_SERVER_PER_USER=on \
     QUERY_SERVER_AUTH=off \
     ELAN_HOME \
@@ -231,7 +229,7 @@ start() {
 # the server and its runs continue after it closes.
 serve() {
   start
-  say "Open http://localhost:$SERVER_PORT/user (Ctrl+C closes the tunnel; the server keeps running)."
+  say "Open http://localhost:$SERVER_PORT/projects (Ctrl+C closes the tunnel; the server keeps running)."
   trap 'exit 0' INT TERM HUP
   while running server; do sleep 5; done
   die "the server stopped; see $HOME_DIR/logs/server.log"
