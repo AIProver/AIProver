@@ -47,11 +47,13 @@ from ..paths import (
     AIPROVER_CLI,
     CONFIG_DIR,
     DATA_DIR,
+    DEFAULT_LEAN_RELEASE,
     RESULTS_DIR,
     ROOT,
     SITE,
     STATE_DIR,
     TEMP_DIR,
+    UNNAMED_LEAN_RELEASE,
     default_run_config,
     locate,
 )
@@ -543,7 +545,7 @@ class Worker(threading.Thread):
                 # A run that needs no model server does not wait for
                 # another run's server.
                 candidate = self._serverless_job(name, queued)
-            elif not group.job_name and not group.serverless:
+            elif checkpoint is not None and not group.job_name and not group.serverless:
                 # A persistent server's runs wait until it answers, rather
                 # than failing on it.
                 endpoint_up, message = endpoint_status(False, group)
@@ -941,8 +943,10 @@ class Worker(threading.Thread):
                 if spec.get("backend") == "aiprover":
                     spec["timeout"] = timeout
         orchestrator = config["agents"]["orchestrator"]
-        if "source_dir" in options and orchestrator.get("tools"):
-            orchestrator["source_dir"] = options["source_dir"]
+        # Every agent with tools reads the project's files.
+        for spec in config["agents"].values():
+            if "source_dir" in options and spec.get("tools"):
+                spec["source_dir"] = options["source_dir"]
         phases = options.get("orchestrator_phases")
         if phases:
             # `true` selects the default phases, a name the file
@@ -971,8 +975,8 @@ class Worker(threading.Thread):
         environment = {"AIPROVER_CONFIG": str(group.tunnel_config)}
         library = options.get("library") or ""
         environment |= libraries.environment(library)
-        release = options.get("lean_release")
-        if release:
+        release = options.get("lean_release") or UNNAMED_LEAN_RELEASE
+        if release != DEFAULT_LEAN_RELEASE:
             environment |= release_environment(
                 release,
                 group.tunnel_config,

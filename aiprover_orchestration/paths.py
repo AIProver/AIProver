@@ -51,6 +51,14 @@ def default_run_config() -> Path:
     return CONFIG_DIR / "orchestrator" / ("claude.json" if hosted_only() else "default.json")
 
 
+def service_agents(service: str) -> dict[str, dict]:
+    """The agent of each role in configs/orchestrator/<service>.json, the run
+    configuration of a service in every role, whose models are the service's
+    defaults; none for a service without one."""
+    path = CONFIG_DIR / "orchestrator" / f"{service}.json"
+    return json.loads(path.read_text())["agents"] if path.exists() else {}
+
+
 def slurm_site(model: str) -> dict:
     """The site of a Slurm cluster that is this machine and serves the model
     directory `model` with one server group (scripts/slurm/serve.sbatch)."""
@@ -82,7 +90,9 @@ DATA_DIR = ROOT / "data"  # problem datasets (JSONL)
 
 # The repository's Lean and Mathlib release, and the release of this process:
 # the server sets it per run (lean/releases.py).
-DEFAULT_LEAN_RELEASE = "v4.23.0"
+DEFAULT_LEAN_RELEASE = "v4.35.0"
+# The release of saved projects, runs, and traces that name none.
+UNNAMED_LEAN_RELEASE = "v4.23.0"
 LEAN_RELEASE = os.environ.get("AIPROVER_LEAN_RELEASE") or DEFAULT_LEAN_RELEASE
 RELEASES_DIR = HOME_DIR / "lean_releases"
 
