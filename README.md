@@ -45,7 +45,7 @@ library ([the orchestration](docs/guide/orchestration.md)).*
 The prover is AIProver, a fine-tuned Leanstral-class model driven by an
 evolved agentic harness, by Jana et al.
 ([paper](https://arxiv.org/abs/2610.05367),
-[project page](https://jprithwish.github.io/AIProver/),
+[project page](https://aiprover.github.io/#harness),
 [model](https://huggingface.co/prithwish-jana/aiprover-119b)). Its harness
 ([AIProver/AIProver-Harness](https://github.com/AIProver/AIProver-Harness),
 based on [PrithwishJana/AIProver](https://github.com/PrithwishJana/AIProver))
@@ -223,14 +223,15 @@ aiprover/nix/tools/bin/python3 -m unittest discover -s tests -t .
 Work that uses the orchestration cites the AIProver paper:
 
 ```bibtex
-@article{jana2026aiprover,
+@inproceedings{jana2026aiprover,
   title   = {{AIProver}: Agentic Auto-Formalization of Mathematical Research via
              Certificate-Driven Evolving Harness},
   author  = {Jana, Prithwish and Hoang, Viet Bach and Luna, Logan and Pati, Viresh and
              Singirikonda, Akash and Xie, Cy and Carbone, Lisa and Chen, Wuyang and
              Moreira, Walter and Stubbs, Joe and Vishwanath, Sriram and Ganesh, Vijay},
-  journal = {arXiv preprint arXiv:2610.05367},
-  year    = {2026},
+  booktitle = {International Conference on Learning Representations (ICLR)},
+  year    = {2027},
   url     = {https://arxiv.org/abs/2610.05367}
+}
 }
 ```
