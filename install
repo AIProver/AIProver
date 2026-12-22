@@ -1,0 +1,67 @@
+#!/bin/sh
+# Install AIProver v2 and an application entry that opens its window, by
+#     curl -fsSL https://raw.githubusercontent.com/Logan-Cole-Luna/aiprover-v2/main/install | sh
+# The repository AIPROVER_REPO is cloned into AIPROVER_DIR; run from a checkout, the script installs that checkout.
+# AIPROVER_SKIP_SETUP=1 skips ./setup. The option --uninstall removes the application entry and keeps the runs.
+set -eu
+entry=${XDG_DATA_HOME:-$HOME/.local/share}/applications/aiprover.desktop
+bundle=$HOME/Applications/AIProver.app
+if [ "${1:-}" = --uninstall ]; then
+    rm -f "$entry"
+    [ "$(uname)" != Darwin ] || rm -rf "$bundle"
+    echo "Removed the application entry; the program and its runs remain."
+    exit 0
+fi
+
+here=$(dirname "$0")
+if [ -z "${AIPROVER_REPO:-}" ] && [ -x "$here/serve" ]; then
+    dir=$(cd "$here" && pwd)
+else
+    dir=${AIPROVER_DIR:-$HOME/.local/share/aiprover}
+    command -v git >/dev/null || { echo "Install git first." >&2; exit 1; }
+    if [ -d "$dir/.git" ]; then git -C "$dir" pull --ff-only
+    else git clone --depth 1 "${AIPROVER_REPO:-https://github.com/Logan-Cole-Luna/aiprover-v2}" "$dir"; fi
+fi
+cd "$dir"
+[ "${AIPROVER_SKIP_SETUP:-}" = 1 ] || ./setup </dev/null || [ $? = 2 ]  # 2: installed, but a test failed; stdin may hold this script
+
+# The launcher starts without a shell profile, so it is given the folders of the tools that the server calls;
+# app/launch adds the default folders of uv and elan.
+path=
+for tool in uv lake node; do
+    found=$(command -v "$tool" || true)
+    [ -z "$found" ] || path=$path$(dirname "$found"):
+done
+mkdir -p .venv
+printf 'PATH="%s$PATH"\nexport PATH\n' "$path" >.venv/launch.env
+
+if [ "$(uname)" = Darwin ]; then
+    mkdir -p "$bundle/Contents/MacOS"
+    printf '#!/bin/sh\nexec "%s/app/launch"\n' "$dir" >"$bundle/Contents/MacOS/AIProver"
+    chmod +x "$bundle/Contents/MacOS/AIProver"
+    cat >"$bundle/Contents/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleName</key><string>AIProver</string>
+<key>CFBundleIdentifier</key><string>local.aiprover</string>
+<key>CFBundleExecutable</key><string>AIProver</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+</dict></plist>
+PLIST
+    echo "Installed $bundle; open AIProver from there."
+else
+    mkdir -p "$(dirname "$entry")"
+    cat >"$entry" <<DESKTOP
+[Desktop Entry]
+Type=Application
+Name=AIProver
+Comment=Prove theorems in Lean from natural language
+Exec="$dir/app/launch"
+Icon=$dir/web/favicon.svg
+Terminal=false
+StartupWMClass=aiprover
+Categories=Science;Math;
+DESKTOP
+    echo "Installed $entry; open AIProver from the applications menu."
+fi

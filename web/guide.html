@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Guide · AIProver</title>
+<link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
+<link rel="stylesheet" href="/static/fonts/fonts.css">
+<link rel="stylesheet" href="/static/palette.css">
+<link rel="stylesheet" href="/static/app.css">
+<script src="/static/theme.js"></script>
+</head>
+<body>
+<header class="mast"><a href="/" class="brand">AIProver</a>
+<nav class="mast-nav" aria-label="Pages"><a href="/runs">Runs</a><a href="/guide" aria-current="page">Guide</a></nav>
+<div class="mast-tools"></div></header>
+<main class="wrap reader">
+<article class="guide">
+  <h1>User guide</h1>
+  <p class="lede">The prover takes a theorem in natural language and returns a proof that is verified by the
+    Lean 4 proof assistant; no knowledge of Lean is required.</p>
+
+  <h2 id="overview">1. Overview</h2>
+  <p>Each submission starts a run of at most three stages. A run ends early if a referee accepts a refutation of
+    the statement.</p>
+  <ol>
+    <li>One agent argues the statement, and a referee checks that the argument is complete.</li>
+    <li>If no argument is accepted, three agents work in parallel and share their findings.</li>
+    <li>The accepted argument is formalized: the statement is written in Lean and checked against the original,
+      and the proof is verified lemma by lemma.</li>
+  </ol>
+
+  <h2 id="setup">2. Setup</h2>
+  <p>A model must be available before the first run. Select the gear button in the header to open Setup, and then
+    proceed in one of the following ways.</p>
+  <ul>
+    <li>Sign in to a supported subscription account.</li>
+    <li>Choose Add a model and enter its name and LiteLLM model, with an endpoint and API key if required. The
+      model must support tool calls.</li>
+  </ul>
+  <p>A run whose account is not signed in is refused, and Setup opens with the reason. Setup also installs further
+    Lean releases, changes the color theme, and creates libraries of definitions and proved theorems. New library
+    in the Library field of the new-run form opens it as well; a Lean file is optional.</p>
+
+  <h2 id="writing">3. Writing a statement</h2>
+  <p>The formal statement is written from the statement alone, which should therefore follow these rules.</p>
+  <ul>
+    <li>State every hypothesis and quantify every variable.</li>
+    <li>Name the domain of each variable, such as the natural numbers or the reals. In Lean, natural numbers
+      include 0, their subtraction stops at 0, their division rounds down, and division by zero equals 0.</li>
+    <li>Replace vague phrases, such as "sufficiently large", with precise definitions, and define nonstandard
+      notation.</li>
+  </ul>
+  <p>For example, "n&sup2; + n is always even" leaves the domain open, whereas the following sentence does
+    not.</p>
+  <p class="example">For every natural number n, n&sup2; + n is even.</p>
+  <p>A proof or ideas are optional, although even a short sketch helps the agents and guides the division into
+    lemmas. Longer material, such as a cited paper, can be attached as a context file.</p>
+
+  <h2 id="starting">4. Starting a run</h2>
+  <figure>
+    <img class="shot-dark" src="/static/guide/form-dark.webp" width="1200" height="839" loading="lazy"
+      alt="The New run form with a title, a statement, a field for a proof or ideas, and three modes">
+    <img class="shot-white" src="/static/guide/form-white.webp" width="1200" height="839" loading="lazy"
+      alt="The New run form with a title, a statement, a field for a proof or ideas, and three modes">
+    <figcaption>The form for a new run.</figcaption>
+  </figure>
+  <ol>
+    <li>Open New run and enter the statement. A title, a proof or ideas, and context files are optional.</li>
+    <li>Choose a mode from the table below.</li>
+    <li>Choose the model and the limit in US dollars per stage, and then select Start run.</li>
+  </ol>
+  <table>
+    <thead><tr><th>Mode</th><th>Use</th></tr></thead>
+    <tbody>
+      <tr><td>Prove and formalize</td><td>All three stages, ending in a Lean proof.</td></tr>
+      <tr><td>Prove only</td><td>A natural-language argument, without Lean.</td></tr>
+      <tr><td>Formalize only</td><td>Formalization of a proof that is already written.</td></tr>
+    </tbody>
+  </table>
+  <p>A run spends at most the limit per stage times the number of its stages.</p>
+
+  <h2 id="following">5. Following a run</h2>
+  <p>The Runs page lists every run with its stage, status, and cost. The list abbreviates
+    the statuses of section 6; for example, "Argued" denotes an accepted argument without a Lean proof.</p>
+  <figure>
+    <img class="shot-dark" src="/static/guide/runs-dark.webp" width="1200" height="416" loading="lazy"
+      alt="The runs list with columns for the run, stage, status, amount spent, and last activity">
+    <img class="shot-white" src="/static/guide/runs-white.webp" width="1200" height="416" loading="lazy"
+      alt="The runs list with columns for the run, stage, status, amount spent, and last activity">
+    <figcaption>The list of runs.</figcaption>
+  </figure>
+  <p>Selecting a run opens its page, which updates while the run is in progress. Each step under a stage opens to
+    show its report.</p>
+  <figure class="narrow">
+    <img class="shot-dark" src="/static/guide/run-dark.webp" width="1200" height="1558" loading="lazy"
+      alt="A run page showing the status proved in Lean, action buttons, and the finished steps of each stage">
+    <img class="shot-white" src="/static/guide/run-white.webp" width="1200" height="1558" loading="lazy"
+      alt="A run page showing the status proved in Lean, action buttons, and the finished steps of each stage">
+    <figcaption>A finished run and its stages.</figcaption>
+  </figure>
+  <table>
+    <thead><tr><th>Action</th><th>Effect</th></tr></thead>
+    <tbody>
+      <tr><td>Stop</td><td>Ends the run and keeps its finished steps.</td></tr>
+      <tr><td>Resume</td><td>Continues an interrupted or failed run.</td></tr>
+      <tr><td>Continue exploring</td><td>Adds a round of stage 2 when no argument was accepted, for up to half the
+        stage limit.</td></tr>
+      <tr><td>Skip to formalization</td><td>Moves directly to stage 3 with the latest report.</td></tr>
+      <tr><td>Run again</td><td>Starts a new run with the same settings and files.</td></tr>
+      <tr><td>Delete</td><td>Removes a run that is not in progress, with its files.</td></tr>
+    </tbody>
+  </table>
+
+  <h2 id="results">6. Reading the result</h2>
+  <table>
+    <thead><tr><th>Status</th><th>Meaning</th></tr></thead>
+    <tbody>
+      <tr><td>running</td><td>The run is in progress.</td></tr>
+      <tr><td>proved in Lean</td><td>Lean verified the formal statement.</td></tr>
+      <tr><td>disproved in Lean</td><td>Lean verified the negation of the formal statement.</td></tr>
+      <tr><td>argument accepted, not proved in Lean</td><td>A referee accepted an argument that has no Lean
+        proof. In Prove only, this appears as "argument accepted".</td></tr>
+      <tr><td>refutation accepted, not checked in Lean</td><td>A referee accepted an informal refutation.</td></tr>
+      <tr><td>no accepted argument</td><td>The question remains open, which says nothing about its truth.</td></tr>
+      <tr><td>interrupted</td><td>The run was stopped or its process ended.</td></tr>
+      <tr><td>error</td><td>The run failed; the page shows the reason.</td></tr>
+    </tbody>
+  </table>
+  <p class="callout">Lean proves the formal statement, the theorem <code>solution</code> in the Lean file, which
+    should be read to confirm that it says what was intended.</p>
+  <figure>
+    <img class="shot-dark" src="/static/guide/proof-dark.webp" width="1200" height="687" loading="lazy"
+      alt="A verified Lean proof with a lemma, the theorem solution, and a note on the check by Lean">
+    <img class="shot-white" src="/static/guide/proof-white.webp" width="1200" height="687" loading="lazy"
+      alt="A verified Lean proof with a lemma, the theorem solution, and a note on the check by Lean">
+    <figcaption>The verified Lean proof on a run page.</figcaption>
+  </figure>
+  <p>A result in Lean can be downloaded from the run page. Informalize turns the Lean file into a mathematical
+    text, at a cost of at most one stage's limit, and Download log returns all files of a run.</p>
+</article>
+<nav class="toc" aria-label="Contents"><h3>Contents</h3><ol>
+  <li><a href="#overview">Overview</a></li><li><a href="#setup">Setup</a></li>
+  <li><a href="#writing">Writing a statement</a></li><li><a href="#starting">Starting a run</a></li>
+  <li><a href="#following">Following a run</a></li><li><a href="#results">Reading the result</a></li></ol></nav>
+</main>
+<script src="/static/setup.js"></script>
+<script src="/static/activity.js"></script>
+</body>
+</html>

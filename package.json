@@ -1,0 +1,8 @@
+{
+  "private": true,
+  "description": "The sandbox of model-written code",
+  "dependencies": {
+    "@anthropic-ai/sandbox-runtime": "0.0.84",
+    "@vscode/ripgrep": "1.17.0"
+  }
+}

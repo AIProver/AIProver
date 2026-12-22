@@ -1,0 +1,47 @@
+# AIProver v2
+
+AIProver takes a theorem in ordinary mathematical language, optionally with a proof or ideas, and returns a proof that the [Lean 4](https://lean-lang.org/) proof assistant has verified. No knowledge of Lean is required.
+
+```mermaid
+flowchart LR
+    S[Statement] --> A[1. One agent argues,<br/>a referee judges]
+    A -->|no accepted argument| B[2. Three agents<br/>share findings]
+    A -->|accepted| F[3. Formalization<br/>in Lean]
+    B -->|accepted| F
+    F --> L[Verified proof]
+```
+
+First, one agent works on the statement, and a referee judges whether its argument is complete. If no argument is accepted, three agents then work in parallel and share their findings. Finally, the accepted argument is written in Lean, compared with the original statement, and proved lemma by lemma. A run may also end with a refutation of the statement.
+
+## Installation
+
+The following command, entered in a terminal on Linux or macOS, installs the application and everything it needs. The same command updates it.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Logan-Cole-Luna/aiprover-v2/main/install | sh
+```
+
+The installation occupies about 20 GB and consists mostly of downloads. On Linux it may ask for the administrator password in order to install missing system packages.
+
+## Use
+
+1. Open AIProver from the application menu, or from `~/Applications` on macOS.
+2. Select the gear in the header, and sign in to a Claude or Codex subscription or add another model with its API key.
+3. On the Runs page, open New run, enter the statement, and select Start run.
+
+The limit in US dollars applies to each of the three stages, so that a run may spend up to three times that amount. The Guide page of the application explains how to write a precise statement, follow a run, and read its result.
+
+Lean guarantees the proof of the formal statement. The formal statement should therefore be read once to confirm that it expresses the intended theorem.
+
+## Development
+
+A checkout is prepared by `./setup` and served to a browser by `./serve` at http://127.0.0.1:8450. The command `./install --uninstall` removes the application and keeps its runs and libraries. The `CONTEXT.md` file of each folder describes its contents and the rules that a change must preserve.
+
+| Folder | Contents |
+| --- | --- |
+| [`prover/`](prover/CONTEXT.md) | The stages of a run, the models, the tools, the Lean checks, and the server |
+| [`prompts/`](prompts/CONTEXT.md) | The instructions of the agents |
+| [`web/`](web/CONTEXT.md) | The pages of the application |
+| [`lean/`](lean/CONTEXT.md) | The Lean project, which pins Lean and Mathlib |
+| [`app/`](app/CONTEXT.md) | The launcher of the application |
+| [`tests/`](tests/CONTEXT.md) | The tests |

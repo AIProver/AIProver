@@ -1,0 +1,104 @@
+#!/bin/sh
+# Install what AIProver v2 needs on Linux or macOS: missing system packages, Node.js, the sandbox, uv, elan, the Python
+# environment, the Mathlib cache, and the programs of the computation tools in .tools/, which AIPROVER_NO_TOOLS=1
+# omits. It ends with status 2 if everything is installed but a test failed.
+# `./setup --lean v4.28.0` then installs another Lean release with its Mathlib cache in lean/releases/.
+set -eu
+cd "$(dirname "$0")"
+# The system packages that are missing: on Linux those of the sandbox (bwrap, socat) and of the build of smsg (c++, make).
+missing=
+for tool in git curl $([ "$(uname)" = Darwin ] || echo bwrap socat c++ make); do
+    command -v "$tool" >/dev/null || missing="$missing $tool"
+done
+if [ -n "$missing" ]; then
+    root=$([ "$(id -u)" = 0 ] || echo sudo)
+    packages=$(echo "$missing" | sed 's/bwrap/bubblewrap/; s/c++/g++/')
+    echo "Installing the system packages$packages, for which sudo may ask for the password."
+    if command -v apt-get >/dev/null; then $root apt-get update -qq && $root apt-get install -y $packages
+    elif command -v dnf >/dev/null; then $root dnf install -y $(echo "$packages" | sed 's/g++/gcc-c++/')
+    elif command -v pacman >/dev/null; then $root pacman -S --needed --noconfirm $(echo "$packages" | sed 's/g++/gcc/')
+    elif command -v zypper >/dev/null; then $root zypper install -y $(echo "$packages" | sed 's/g++/gcc-c++/')
+    else false; fi || { echo "Install these first:$packages." >&2; exit 1; }
+fi
+[ "$(uname)" = Darwin ] || bwrap --ro-bind / / --unshare-all true || {
+    echo "bwrap cannot create a sandbox; the system must allow it unprivileged user namespaces (on Ubuntu, by an AppArmor profile for bwrap)." >&2
+    exit 1
+}
+# Node.js runs the sandbox runtime. Without version 22 or later, the official archive is unpacked in .tools/node.
+PATH="$PWD/.tools/node/bin:$PATH"
+if ! node -e 'process.exit(parseInt(process.versions.node) < 22)' 2>/dev/null || ! command -v npm >/dev/null; then
+    version=v22.22.1 system=$(uname -s | tr A-Z a-z) machine=$(uname -m | sed 's/x86_64/x64/; s/aarch64/arm64/')
+    archive=node-$version-$system-$machine.tar.gz
+    rm -rf .tools/node && mkdir -p .tools/node
+    curl -fsSL "https://nodejs.org/dist/$version/$archive" -o ".tools/$archive"
+    curl -fsSL "https://nodejs.org/dist/$version/SHASUMS256.txt" | grep " $archive\$" >.tools/node.sha256
+    (cd .tools && if command -v sha256sum >/dev/null; then sha256sum -c node.sha256; else shasum -a 256 -c node.sha256; fi)
+    tar -xzf ".tools/$archive" -C .tools/node --strip-components=1
+    rm ".tools/$archive" .tools/node.sha256
+fi
+npm ci --no-audit --no-fund  # the sandbox runtime and ripgrep, in node_modules/
+# The official installers: https://docs.astral.sh/uv/getting-started/installation/ and https://github.com/leanprover/elan
+command -v uv >/dev/null || curl -LsSf https://astral.sh/uv/install.sh | sh
+command -v lake >/dev/null || curl -sSf https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
+PATH="$HOME/.local/bin:$HOME/.elan/bin:$PATH"
+export PATH
+uv sync --frozen
+if [ "${1:-}" = --lean ]; then exec .venv/bin/python prover/releases.py "${2:?name a release, such as v4.28.0}"; fi
+if [ "${AIPROVER_NO_TOOLS:-}" != 1 ]; then
+    # The programs of the tools singular, msolve, and homotopy: Julia (https://julialang.org/downloads/), then
+    # Singular_jll, msolve_jll, and HomotopyContinuation.jl from Julia's registry in .tools/; 1.7 GB and about 2 minutes, once.
+    julia=1.13.5
+    case "$(uname -s)-$(uname -m)" in
+        Linux-x86_64) archive=linux/x64/${julia%.*}/julia-$julia-linux-x86_64 ;;
+        Linux-aarch64) archive=linux/aarch64/${julia%.*}/julia-$julia-linux-aarch64 ;;
+        Darwin-x86_64) archive=mac/x64/${julia%.*}/julia-$julia-mac64 ;;
+        Darwin-arm64) archive=mac/aarch64/${julia%.*}/julia-$julia-macaarch64 ;;
+        *) echo "No Julia for $(uname -sm); singular, msolve, and homotopy stay hidden." >&2; archive= ;;
+    esac
+    if [ -n "$archive" ] && [ "$(.tools/julia/bin/julia --version 2>/dev/null)" != "julia version $julia" ]; then
+        rm -rf .tools/julia .tools/ready && mkdir -p .tools
+        curl -fsSL "https://julialang-s3.julialang.org/bin/$archive.tar.gz" | tar -xz -C .tools && mv ".tools/julia-$julia" .tools/julia
+    fi
+    # smsg of SAT Modulo Symmetries (https://github.com/markirch/sat-modulo-symmetries), the solver of the option
+    # `graph` of sat_solve, built as its build-and-install.sh does against CaDiCaL, with Boost.program_options linked
+    # statically; it needs a C++ compiler and make (on macOS the Xcode command line tools), downloads 80 MB, and
+    # takes about a minute, once. Its log is .tools/smsg.log.
+    [ -x .tools/bin/smsg ] || sh -eu -c '
+        boost=1.93.0 sms=0f53aae5aa053287bbf15adeee563fc29ce02bd9 cadical=6b3d70b9ce00ecbce3f829bab76d185f0e92618c
+        rm -rf .tools/build && mkdir -p .tools/build .tools/bin && cd .tools/build
+        curl -fsSL https://github.com/boostorg/boost/releases/download/boost-$boost/boost-$boost-b2-nodocs.tar.gz | tar -xz
+        curl -fsSL https://codeload.github.com/markirch/sat-modulo-symmetries/tar.gz/$sms | tar -xz
+        mv sat-modulo-symmetries-$sms sms && rm -rf sms/cadical && mkdir sms/cadical
+        curl -fsSL https://codeload.github.com/arminbiere/cadical/tar.gz/$cadical | tar -xz -C sms/cadical --strip-components=1
+        (cd boost-$boost && ./bootstrap.sh && ./b2 -j4 -d0 --with-program_options link=static variant=release stage)
+        (mkdir sms/cadical/build && cd sms/cadical/build && ../configure -fPIC && make -j4 libcadical.a)
+        sed "s/Boost_USE_STATIC_LIBS OFF/Boost_USE_STATIC_LIBS ON/" sms/src/CMakeLists.txt >static && mv static sms/src/CMakeLists.txt
+        uv tool run cmake -S sms -B sms/build -DCMAKE_PREFIX_PATH="$PWD/boost-$boost/stage" -DBUILD_TESTING=OFF
+        uv tool run cmake --build sms/build --target smsg -j 4
+        mv sms/build/src/smsg ../bin/smsg' >.tools/smsg.log 2>&1 ||
+        echo "No smsg (it needs a C++ compiler and make; see .tools/smsg.log); sat_solve offers no search of graphs." >&2
+    rm -rf .tools/build
+fi
+if [ -e .tools/julia ]; then  # compiled again after a change, since the sandbox only reads the depot
+    JULIA_DEPOT_PATH="$PWD/.tools/depot" .tools/julia/bin/julia --startup-file=no \
+        -e 'using Pkg; Pkg.develop(path="prover/ProverCompute"); Pkg.precompile()'
+    touch .tools/ready  # the tests below then call each program in the sandbox
+fi
+(cd lean && lake exe cache get)
+# The keyword index of the declarations that `search_mathlib` searches, with the informal descriptions of
+# LeanSearch v2 (downloaded once, 332 MB, unless Hugging Face's cache holds them): about 7 minutes and 7 GB, once.
+[ -e lean/.lake/search/bm25.npz ] || .venv/bin/python prover/search.py || echo "No index of declarations; search_mathlib stays hidden." >&2
+# An index without the informal descriptions gains them without running Lean again.
+[ ! -e lean/.lake/search/bm25.npz ] || head -n 1 lean/.lake/search/documents.jsonl | grep -q '"informal"' \
+    || .venv/bin/python prover/search.py --describe || echo "The index has no informal descriptions." >&2
+# The embedding index of the pinned release (650 MB) and its model (1.2 GB) from the dataset
+# LoganLuna/aiprover-mathlib-index on Hugging Face, once, with which `search_mathlib` also ranks by meaning;
+# PyTorch, which embeds the queries, has no wheels for Intel Macs.
+{ .venv/bin/python -c "import torch" 2>/dev/null && .venv/bin/python prover/embed.py; } \
+    || echo "No embedding index; search_mathlib ranks by keywords alone." >&2
+# The tests take about two minutes, and check Lean, the sandbox, and the page.
+.venv/bin/python -W ignore -m unittest discover -s tests -t . && .venv/bin/python prover/compute.py || {
+    echo "Everything is installed, but a test above failed, so a part of the program may not work here." >&2
+    exit 2
+}
+echo "Done. Open the window with app/launch, or start the server with ./serve and open http://127.0.0.1:8450."

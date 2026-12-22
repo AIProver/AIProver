@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AIProver</title>
+<link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
+<link rel="stylesheet" href="/static/fonts/fonts.css">
+<link rel="stylesheet" href="/static/palette.css">
+<link rel="stylesheet" href="/static/app.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script src="/static/theme.js"></script>
+</head>
+<body>
+<header class="mast"><a href="/" class="brand">AIProver</a>
+<nav class="mast-nav" aria-label="Pages"><a href="/runs" aria-current="page">Runs</a><a href="/guide">Guide</a></nav>
+<div class="mast-tools"></div></header>
+<main class="wrap">
+  <section id="new">
+    <div class="intro"><h1 id="mode-title"></h1><p id="mode-text"></p></div>
+    <p class="error" id="account-error" role="alert"></p>
+
+    <details class="fold card" id="new-run"><summary><h2>New run</h2></summary>
+    <form id="submit" class="form">
+      <label for="title">Title <small>(optional; by default the statement's first words)</small></label>
+      <input id="title" maxlength="120">
+      <label for="statement">Statement</label>
+      <textarea id="statement" required></textarea>
+      <label for="notes"><span id="notes-name">Proof or ideas</span> <small id="notes-hint">(optional)</small></label>
+      <textarea id="notes"></textarea>
+
+      <fieldset class="modes"><legend>Mode</legend>
+        <label class="check"><input type="radio" name="mode" value="full" checked>
+          <span><b>Prove and formalize</b><small>Argues the statement, then proves it in Lean.</small></span></label>
+        <label class="check"><input type="radio" name="mode" value="prove">
+          <span><b>Prove only</b><small>Stops once the argument is accepted, without Lean.</small></span></label>
+        <label class="check"><input type="radio" name="mode" value="formalize">
+          <span><b>Formalize only</b><small>Starts at Lean from the proof given above.</small></span></label>
+      </fieldset>
+
+      <div class="fields">
+        <div><label for="library">Library</label><select id="library"><option value="">None</option></select></div>
+        <div><label for="lean">Lean release</label><select id="lean"></select></div>
+        <div><label for="model">Model</label><select id="model"></select>
+          <button type="button" class="plain small hidden" id="model-remove">Remove this model</button></div>
+        <div id="effort-field"><label for="effort">Effort</label><select id="effort"></select></div>
+        <div><label for="usd">USD per stage</label><input id="usd" type="number" min="0" step="0.5" value="10" required></div>
+      </div>
+      <p class="help"><span id="spend"></span> <span class="error" id="model-account"></span></p>
+      <p class="help">The settings of the last run are kept for the next.
+        <button type="button" class="link" id="form-reset">Reset to defaults</button></p>
+
+      <div class="label">Context files <small>(optional, at most 2 GB in total)</small></div>
+      <p class="help">Papers, code, or notes that the agents can read. Lean files also join the library of the run.</p>
+      <div class="row"><label class="file" for="context-input">Choose files</label>
+        <input id="context-input" type="file" multiple class="sr"><span id="context-error" class="error" role="alert"></span></div>
+      <ul id="context-list" class="chips"></ul>
+
+      <div class="row gap wide"><button type="submit" class="primary" id="submit-button">Start run</button>
+        <span id="submit-error" class="error" role="alert"></span></div>
+    </form>
+    </details>
+
+    <div class="row list-head"><h2>Runs</h2>
+      <div class="row"><small class="note" id="run-count" role="status"></small>
+        <button type="button" class="plain small hidden" id="run-delete-selected"></button>
+        <button type="button" class="plain small" id="run-select" aria-pressed="false">Select</button>
+        <input type="search" id="run-search" placeholder="Search by statement, id, model, or status" aria-label="Search runs"></div></div>
+    <table class="table" id="run-table"><thead id="run-sort"><tr><th data-label="Select"></th><th><button type="button" data-sort="title">Run</button></th>
+      <th><button type="button" data-sort="stage">Stage</button></th><th><button type="button" data-sort="status">Now</button></th>
+      <th class="num"><button type="button" data-sort="cost">Spent</button></th>
+      <th class="num"><button type="button" data-sort="last">Last activity</button></th></tr></thead><tbody id="runs"></tbody></table>
+  </section>
+
+  <section id="run" class="hidden">
+    <a class="back" href="#">All runs</a>
+    <h1 class="run-title" id="run-title"></h1>
+    <div class="goal" id="run-statement"><div class="md"></div><pre class="box"></pre></div>
+    <details class="goal hidden" id="run-notes"><summary>Proof or ideas</summary><p id="run-notes-text"></p></details>
+
+    <div class="now" id="run-now">
+      <div>
+        <p id="run-status"></p>
+        <button type="button" class="plain small jump hidden">First Lean error</button><p class="error" id="run-error"></p>
+        <div class="row spend"><div class="meter" id="run-meter"><span></span></div><small id="run-spent"></small></div>
+        <dl class="kv" id="run-settings"></dl>
+      </div>
+      <div class="run-actions" id="run-actions">
+        <button type="button" class="plain hidden" id="run-stop">Stop</button>
+        <button type="button" class="plain hidden" id="run-skip">Skip to formalization</button>
+        <button type="button" class="primary hidden" id="run-resume">Resume</button>
+        <button type="button" class="primary hidden" id="run-continue">Continue exploring</button>
+        <button type="button" class="plain" id="run-rerun">Run again</button>
+        <button type="button" class="plain hidden" id="run-delete">Delete</button>
+        <a class="button plain" id="run-log" download>Download log</a>
+      </div>
+    </div>
+    <p class="error" id="run-action-error" role="alert"></p>
+
+    <section class="stage-group hidden" id="stage-1"><h2>Stage 1: one agent</h2><div class="steps"></div></section>
+    <section class="stage-group hidden" id="stage-2"><h2>Stage 2: three agents</h2><p class="note" id="stage-2-note"></p><div class="steps"></div></section>
+    <section class="stage-group hidden" id="stage-3"><h2>Stage 3: formalization</h2><div class="steps"></div></section>
+
+    <section class="panel hidden" id="proof"><details class="fold" id="proof-details">
+      <summary><h2 id="proof-title">Lean proof</h2></summary>
+      <p class="small"><a id="proof-link" download>Download</a> <button type="button" class="plain small" id="proof-copy">Copy</button></p>
+      <pre class="box" id="proof-text"></pre>
+    </details><p class="small" id="proof-checks"></p></section>
+
+    <section class="panel hidden" id="informal">
+      <details class="fold" id="informal-details"><summary><h2>Informalization</h2></summary>
+        <div id="informal-steps" class="stage-group hidden"><div class="steps"></div></div>
+        <p class="small"><a class="hidden" id="informal-link" download>Download</a></p>
+        <div class="hidden" id="informal-text"><div class="md"></div><pre class="box"></pre></div>
+      </details>
+      <div class="row" id="informal-bar">
+        <button type="button" class="primary hidden" id="run-informalize">Informalize</button>
+        <span class="status s-running hidden" id="informal-progress" role="status">Informalizing</span>
+      </div>
+      <p class="small note hidden" id="informal-about"></p>
+      <p class="error" id="informal-error"></p>
+    </section>
+  </section>
+</main>
+
+<!-- Markdown, LaTeX, and sanitizing, loaded from a CDN; without them the raw text is shown. -->
+<script src="https://cdn.jsdelivr.net/npm/marked@12.0.2/marked.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/marked-katex-extension@5.1.4/lib/index.umd.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/dompurify@3.1.6/dist/purify.min.js"></script>
+<script src="/static/setup.js"></script>
+<script src="/static/app.js"></script>
+<script src="/static/activity.js"></script>
+</body>
+</html>

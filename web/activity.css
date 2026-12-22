@@ -1,0 +1,37 @@
+/* The Activity panel of activity.js: a column at the right of a wide window, which the page makes room for, a
+   drawer over a narrow one, and a button in the header with a live count. Numbers are in the monospace font. */
+:root { --activity-width: 21rem; }
+.activity { position: fixed; top: 0; right: 0; bottom: 0; z-index: 20; width: min(var(--activity-width), 100%);
+            display: none; overflow-y: auto; padding: 10px 14px 24px; font-size: .86rem; color: var(--ink);
+            background: var(--surface); border-left: 1px solid var(--line); }
+.activity-open .activity { display: block; }
+@media (min-width: 1100px) { .activity-open body { padding-right: var(--activity-width); } }
+@media (max-width: 1099.98px) { .activity { box-shadow: -6px 0 24px rgb(0 0 0 / .25); } }
+.activity-head { display: flex; align-items: center; justify-content: space-between; }
+.activity-head h2 { margin: 0; font-size: 1.05rem; }
+.activity-close { padding: 0 10px; font-size: 1.2rem; line-height: 1.3; }
+.mast .activity-opener { font-size: .85rem; padding: 2px 10px; color: var(--mast-ink); background: var(--mast);
+                         border-color: var(--mast-ink); }
+.activity-count { font: .74rem var(--font-mono); opacity: .8; }
+.activity-count:empty, .activity-error:empty { display: none; }
+.activity-number { font: .74rem/1.4 var(--font-mono); color: var(--muted); }
+
+/* The totals: a label, a bar, and the numbers on one line each. */
+.activity-totals { display: grid; gap: 4px; margin: 10px 0 6px; }
+.activity-bar { display: grid; grid-template-columns: 4.2rem minmax(0, 1fr); align-items: center; gap: 0 8px; }
+.activity-bar .activity-number { grid-column: 2; }
+.activity-meter { height: 6px; background: var(--code-bg); border: 1px solid var(--line);
+                  background-image: linear-gradient(var(--accent), var(--accent));
+                  background-size: var(--fill) 100%; background-repeat: no-repeat; }
+
+/* A group folds under its title, as details.fold does; its processes are indented by their depth. */
+.activity-group { border-left: 3px solid var(--line); margin: 8px 0; padding: 0 0 2px 8px; }
+.activity-run { border-left-color: var(--accent); } .activity-embed, .activity-installer { border-left-color: var(--warn); }
+.activity-group > summary, .activity-process { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 6px; }
+.activity-group > summary { cursor: pointer; padding: 4px 0; border-bottom: 1px solid var(--line); }
+.activity-title { font-weight: 600; overflow-wrap: anywhere; }
+.activity-process { padding: 3px 0; margin-left: calc(min(var(--depth) - 1, 4) * .8rem); border-bottom: 1px dotted var(--line); }
+summary .activity-number, .activity-process .activity-number { grid-column: 1 / -1; }
+.activity-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-mono); font-size: .8rem; }
+.activity-kill { padding: 0 7px; font-size: 1rem; line-height: 1.3; color: var(--muted); background: none; border: 0; }
+.activity-kill:hover:not(:disabled) { color: var(--fail); background: none; }

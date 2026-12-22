@@ -1,0 +1,11 @@
+name = "ProverCompute"
+uuid = "5b0e6f43-2d7a-4c1e-9f58-8a3c41d6e720"
+version = "0.1.0"
+
+[deps]
+HomotopyContinuation = "f213a82b-91d6-5c5d-acf7-10f1c761b327"
+LinearAlgebra = "37e2e46d-f89d-539d-b4ee-838fcccc9c8e"
+PrecompileTools = "aea7be01-6a6a-4083-8856-8a6e6704d82a"
+Printf = "de0858da-6303-5e67-8744-51eddeeeb8d7"
+Singular_jll = "43d676ae-4934-50ba-8046-7a96366d613b"
+msolve_jll = "6d01cc9a-e8f6-580e-8c54-544227e08205"

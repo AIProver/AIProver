@@ -1,0 +1,224 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AIProver</title>
+<link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
+<link rel="stylesheet" href="/static/fonts/fonts.css">
+<link rel="stylesheet" href="/static/palette.css">
+<link rel="stylesheet" href="/static/app.css">
+<script src="/static/theme.js"></script>
+</head>
+<body>
+<header class="mast"><a href="/" class="brand">AIProver</a>
+<nav class="mast-nav" aria-label="Pages"><a href="/runs">Runs</a><a href="/guide">Guide</a></nav>
+<div class="mast-tools"></div></header>
+<main class="wrap">
+  <h1>Proving theorems in Lean from natural language</h1>
+  <p class="lede">A theorem is submitted in mathematical language, optionally with a proof or ideas. Agents first work
+    out an argument, which a referee judges; the accepted argument is then formalized in Lean as a sequence of
+    lemmas, and Lean verifies the assembled proof.</p>
+
+  <nav class="entries" aria-label="Entry points">
+    <a class="entry" href="/runs"><b>Runs</b><span>A new run from a statement, and the runs of this server with their steps, costs, and results.</span></a>
+    <a class="entry" href="/guide"><b>Guide</b><span>How a run proceeds, and how its results are read.</span></a>
+  </nav>
+  <p class="note">Lean verifies each proof against its formal statement, but it cannot establish that the formal
+    statement expresses the intended theorem. The prover assesses this correspondence; consequently, the formal
+    statement should be read before a result is relied upon.</p>
+
+  <h2 id="h-diagram">How a run works (diagram)</h2>
+  <div class="board">
+    <figure class="figure" aria-labelledby="h-diagram">
+      <div class="bar"><span>Illustration only, highlighting the path of</span>
+        <div class="seg" role="group" aria-label="Path shown in the diagram">
+          <button type="button" class="plain" data-mode="full">Prove and formalize</button>
+          <button type="button" class="plain" data-mode="prove">Prove only</button>
+          <button type="button" class="plain" data-mode="formalize">Formalize only</button>
+        </div></div>
+      <div class="scroll"><svg id="dia" viewBox="0 18 1000 404" role="group" aria-label="Diagram of the stages of a run; each part opens its description"></svg></div>
+      <figcaption class="caption"><span id="cap"></span> <span class="swipe">The diagram scrolls sideways.</span></figcaption>
+    </figure>
+    <aside class="part" id="panel" aria-live="polite"></aside>
+  </div>
+</main>
+<style>
+/* The diagram, drawn as on the landing page of the orchestration: its parts open a description beside it,
+   and the mode dims the parts that it skips. */
+.figure { min-width: 0; margin: 0; background: var(--surface); border: 1px solid var(--line); }
+.scroll { overflow-x: auto; }
+.figure svg { display: block; width: 100%; height: auto; }
+.figure .bar { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; padding: 10px 12px;
+               border-bottom: 1px solid var(--line); font-size: .9rem; color: var(--muted); }
+.figure .seg { margin: 0; }
+.caption { padding: 10px 12px; border-top: 1px solid var(--line); font-size: .9rem; color: var(--muted); }
+.swipe { display: none; }
+@media (max-width: 700px) { .swipe { display: inline; } .figure svg { min-width: 820px; } }
+svg text { font-family: var(--font-prose); fill: var(--ink); }
+svg .t { font-size: 16px; font-weight: 600; } svg .s { font-size: 13.5px; } svg .xs { font-size: 12.5px; }
+svg .s, svg .xs { fill: var(--muted); }
+svg .node { cursor: pointer; } svg .node:focus { outline: none; }
+svg .node > rect { fill: var(--surface); stroke: var(--line); stroke-width: 1.3; }
+svg .node.stage > rect { fill: var(--code-bg); stroke: var(--ink); stroke-dasharray: 5 3; stroke-width: 1.2; }
+svg .node.box > rect { stroke: var(--ink); stroke-width: 1.5; }
+svg .node:hover > rect { stroke: var(--accent); stroke-width: 2; }
+svg .node:focus-visible > rect, svg .node.sel > rect { stroke: var(--accent); stroke-width: 2.8; stroke-dasharray: none; }
+svg .tile { fill: var(--surface); stroke: var(--accent); stroke-dasharray: 3 2; }
+svg .tiletxt { font-size: 11.5px; font-weight: 600; fill: var(--accent); }
+svg .unit { fill: var(--surface); stroke: var(--ink); stroke-width: 1.1; } svg .step { fill: var(--surface); stroke: var(--line); }
+svg .ico { fill: none; stroke: var(--ink); stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+svg .gate { fill: var(--surface); stroke: var(--ink); stroke-width: 1.4; }
+svg .dot { stroke-width: 1.5; } svg .dot.none { fill: none; stroke: var(--muted); }
+svg .dot.ok { fill: var(--ok); stroke: var(--ok); } svg .dot.warn { fill: var(--warn); stroke: var(--warn); }
+svg .dot.acc { fill: var(--accent); stroke: var(--accent); }
+svg path.e { fill: none; stroke: var(--ink); stroke-width: 1.5; } svg .e.dash { stroke-dasharray: 5 3.5; }
+svg .e.acc { stroke: var(--accent); stroke-width: 2.2; }
+svg .flow { fill: var(--line); } svg .ink { fill: var(--ink); } svg .acc { fill: var(--accent); }
+svg .deco { pointer-events: none; }
+svg .chip > rect { fill: var(--surface); stroke: var(--line); }
+svg .argue, svg .lean { transition: opacity 160ms; }
+svg.formalize .argue, svg.prove .lean { opacity: .3; }
+svg .only { display: none; } svg.prove .only.prove, svg.formalize .only.formalize { display: inline; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+<script src="/static/setup.js"></script>
+<script>
+// After the diagram of the landing page of the orchestration (aiprover_orchestration/server/static/landing.html).
+const PARTS = {
+  statement: ["Input", "Statement", "A theorem in natural language, optionally with a proof or ideas. Context files, such as papers, code, or notes, are read by the agents with their tools."],
+  library: ["Optional", "Library", "A Lean file of definitions and proved theorems. Every stage of the run imports it as it was at the start of the run, and a proof on the library joins it in a namespace of its own."],
+  one: ["Stage 1", "One agent", "One agent works on the statement with files, confined Python, and Lean checks. A referee in a fresh session corrects its report and judges whether the argument is complete; an incomplete report opens the next of at most three rounds."],
+  three: ["Stage 2", "Three agents", "This stage runs only when the first ends without an accepted argument. Three agents then work at once and share their findings through a ledger; once all have ended, each revises its report in a short session on the findings that the others posted after it ended, and a referee judges the result in each of at most two rounds. A run ends early when the referee accepts a refutation."],
+  formal: ["Stage 3", "Formalization", "A session writes the Lean statement, which Lean probes for contradictory hypotheses and counterexamples; a second session reads it back without the source, and a third compares the two. The proof is sketched as lemmas, each proved in its own session, and a lemma that resists three attempts is escalated, which may prove it, revise the sketch, or refute it. Lean finally verifies the assembled theorem against the audited statement."],
+  result: ["Output", "Result", "A proof or a refutation verified in Lean, which can be downloaded; with a library, the download is a standalone file. In mode prove only, the result is the accepted argument."],
+  informal: ["On request", "Informalization", "A person asks for it on the page of a proved run. A writer turns the Lean file into a mathematical text that states and proves every lemma, a checker compares it with the Lean file, and the writer corrects the discrepancies once."],
+  folder: ["Record", "Run folder", "Every step writes its report into the folder of the run, and the log records the settings, every step with its cost, every rejected attempt with Lean's message, and every failure. The page offers the whole folder as a zip file."],
+};
+const ENTRIES = [
+  ["reports", "The report of each step, which its page shows when the step is opened.", "none"],
+  ["Lean files", "The audited statement, the sketch, the lemmas, and the verified proof.", "ok"],
+  ["log.jsonl", "One line per event, with the versions of the programs, costs, and tracebacks.", "warn"],
+  ["zip of the run", "The whole folder, offered for download, so that a run can be examined elsewhere.", "acc"],
+];
+
+// Line icons on a grid of 24 units, drawn at two thirds of that size.
+const ICONS = {
+  document: "M6,3 H14 L19,8 V21 H6 Z M14,3 V8 H19 M9,13 H16 M9,17 H16",
+  book: "M5,4 H18 V19 H7 A2,2 0 0 0 5,21 Z M5,21 A2,2 0 0 1 7,19 M9,8 H14",
+  scales: "M12,4 V20 M7,20 H17 M5,7 H19 M5,7 L2,13 A3,2 0 0 0 8,13 Z M19,7 L16,13 A3,2 0 0 0 22,13 Z",
+  check: "M12,3 L20,6 V12 C20,17 16,20 12,21 C8,20 4,17 4,12 V6 Z M8.5,12 L11,14.5 L15.5,9.5",
+  pen: "M4,20 L5,15 L16,4 L20,8 L9,19 Z M14,6 L18,10",
+  folder: "M3,6 H9 L11,8 H21 V19 H3 Z",
+  person: "M12,11 A3.5,3.5 0 1 0 12,4 A3.5,3.5 0 1 0 12,11 M5,20 C5,15.5 8,14 12,14 C16,14 19,15.5 19,20",
+};
+const icon = (name, x, y, scale = 2 / 3) =>
+  `<path class="ico deco" transform="translate(${x} ${y}) scale(${scale})" d="${ICONS[name]}"/>`;
+
+function node(id, x, y, w, h, title, sub = "", cls = "", symbol = "", low = false) {
+  const lines = sub.split("|").filter(Boolean)
+    .map((l, i) => `<text class="s" x="${x + 12}" y="${y + 40 + i * 15}">${l}</text>`).join("");
+  return `<g class="node ${cls}" data-id="${id}" tabindex="0" role="button" aria-label="${PARTS[id][1]}">`
+    + `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="8"/>`
+    + `<text class="t" x="${x + 12}" y="${y + 22}">${title}</text>${lines}`
+    + (symbol ? icon(symbol, x + w - 26, low ? y + h - 24 : y + 8, .75) : "") + `</g>`;
+}
+const edge = (d, cls = "", mark = "ink") => `<path class="e ${cls} deco" d="${d}" marker-end="url(#m-${mark})"/>`;
+const label = (x, y, s, cls = "xs", anchor = "start") => `<text class="${cls} deco" x="${x}" y="${y}" text-anchor="${anchor}">${s}</text>`;
+const flow = (x0, x1, y) => `<polygon class="flow deco" points="${x0},${y - 7} ${x1 - 13},${y - 7} ${x1 - 13},${y - 13} ${x1},${y} ${x1 - 13},${y + 13} ${x1 - 13},${y + 7} ${x0},${y + 7}"/>`;
+const tile = (x, text) => `<rect class="tile deco" x="${x}" y="96" width="46" height="46" rx="5"/>` + label(x + 23, 124, text, "tiletxt", "middle");
+const referee = (x, w, rounds) => `<g class="deco"><rect class="unit" x="${x}" y="182" width="${w}" height="54" rx="7"/>`
+  + `<text class="t" x="${x + 12}" y="203" style="font-size:14px">Referee</text><text class="xs" x="${x + 12}" y="222">${rounds}</text>`
+  + icon("scales", x + w - 26, 189, .75) + `</g>`;
+// A decision that a person makes, drawn as a diamond with a person inside.
+const gate = (cx, cy, r) => `<g class="deco"><polygon class="gate" points="${cx},${cy - r} ${cx + r},${cy} ${cx},${cy + r} ${cx - r},${cy}"/>`
+  + icon("person", cx - 8, cy - 8) + `</g>`;
+
+function diagram() {
+  const o = [`<defs>${["ink", "acc"].map(k =>
+    `<marker id="m-${k}" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path class="${k}" d="M0,0 L10,5 L0,10 Z"/></marker>`).join("")}</defs>`];
+  o.push(node("statement", 20, 60, 110, 80, "Statement", "proof or ideas,|context files", "box", "document", true));
+  o.push(node("library", 20, 300, 110, 80, "Library", "Lean file,|read by every|stage", "box", "book"));
+  o.push(edge("M75,300 V142", "dash"), label(81, 226, "imported"));
+
+  // Stages 1 and 2, which mode formalize only skips.
+  o.push(`<g class="argue">`);
+  o.push(node("one", 150, 60, 140, 190, "Stage 1", "", "stage"), tile(197, "A"), label(220, 164, "one agent", "xs", "middle"));
+  o.push(referee(160, 120, "up to 3 rounds"), edge("M160,209 C140,209 140,119 195,119"));
+  o.push(node("three", 322, 60, 186, 190, "Stage 2", "", "stage"));
+  [0, 1, 2].forEach(i => o.push(tile(338 + i * 52, `A${i + 1}`)));
+  o.push(label(415, 158, "a shared ledger,", "xs", "middle"), label(415, 172, "then a catch-up", "xs", "middle"));
+  o.push(referee(332, 166, "up to 2 rounds"), edge("M332,209 C314,209 314,119 336,119"));
+  o.push(edge("M130,100 H148"), edge("M290,150 H320"), label(305, 142, "open", "xs", "middle"));
+  o.push(`</g>`);
+  o.push(`<g class="argue lean">${edge("M220,60 V44 H600 V58")}${label(412, 39, "accepted argument", "xs", "middle")}`
+    + `${edge("M508,150 H528")}</g>`);
+  o.push(`<g class="only formalize">${edge("M75,60 V30 H640 V58", "acc", "acc")}${label(358, 25, "the proof is given: the run starts at stage 3", "xs acc", "middle")}</g>`);
+  o.push(`<g class="only prove">${edge("M415,60 V30 H865 V58", "acc", "acc")}${label(640, 25, "prove only: the accepted argument is the result", "xs acc", "middle")}</g>`);
+
+  // Stage 3, the result in Lean, and its informalization, which mode prove only skips.
+  o.push(`<g class="lean">`);
+  o.push(node("formal", 530, 60, 210, 190, "Stage 3", "", "stage"));
+  ["statement in Lean, audited", "proof sketched as lemmas", "each lemma proved", "escalation if one resists", "verified by Lean, reviewed"]
+    .forEach((s, i) => o.push(`<g class="deco"><rect class="step" x="542" y="${92 + i * 28}" width="186" height="20" rx="4"/>`
+      + `<text class="xs" x="550" y="${106 + i * 28}" style="fill:var(--ink)">${i + 1}. ${s}</text></g>`));
+  o.push(flow(742, 758, 100));
+  o.push(edge("M865,142 V149"), gate(865, 169, 18), label(892, 173, "on request"), edge("M865,187 V194"));
+  o.push(node("informal", 760, 196, 210, 54, "Informalization", "checked against Lean", "box", "pen"));
+  o.push(edge("M970,100 H988 V414 H75 V383", "dash acc", "acc"), label(560, 408, "a proof on a library extends it", "xs acc", "middle"));
+  o.push(`</g>`);
+  o.push(node("result", 760, 60, 210, 82, "Result", "Lean proof or refutation,|or an argument", "box", "check"));
+
+  // The run folder with its kinds of records, each marked by a dot.
+  o.push(node("folder", 150, 300, 590, 80, "Run folder", "", "stage", "folder"));
+  for (const [name, , dot] of ENTRIES) {
+    o.push(`<g class="node chip" data-id="folder" data-entry="${name}" tabindex="0" role="button" aria-label="Record: ${name}">`
+      + `<rect y="336" height="30" rx="15"/><circle class="dot ${dot}" cy="351" r="4.5"/><text class="xs" y="355" style="fill:var(--ink)">${name}</text></g>`);
+  }
+  for (const x of [220, 415, 635]) o.push(edge(`M${x},250 V298`));
+  o.push(label(226, 282, "every step records its report"));
+  return o.join("");
+}
+
+const CAPTIONS = {
+  full: "Prove and formalize: the agents work out an argument, which a referee accepts, and stage 3 proves it in Lean; stage 2 runs only if stage 1 ends open.",
+  prove: "Prove only: the run ends once the referee accepts an argument, without Lean.",
+  formalize: "Formalize only: the proof is given, so stages 1 and 2 are skipped and the run starts at stage 3.",
+};
+function setMode(mode) {
+  $("dia").setAttribute("class", mode);
+  for (const b of document.querySelectorAll("[data-mode]")) b.setAttribute("aria-pressed", String(b.dataset.mode === mode));
+  $("cap").textContent = CAPTIONS[mode];
+}
+function show(target) {
+  const [kind, title, text] = PARTS[target.dataset.id];
+  const entry = ENTRIES.find(e => e[0] === target.dataset.entry);
+  $("panel").innerHTML = `<div class="kind">${kind}</div><h3>${title}</h3><p>${text}</p>`
+    + (entry ? `<p>Selected record, ${entry[0]}. ${entry[1]}</p>` : "");
+  for (const g of $("dia").querySelectorAll(".node")) g.classList.toggle("sel", g === target);
+}
+
+$("dia").innerHTML = diagram();
+// The chips of the run folder are laid out in a row once their font has loaded and their text can be measured.
+document.fonts.ready.then(() => {
+  let x = 162;
+  for (const chip of $("dia").querySelectorAll(".chip")) {
+    const [rect, circle, text] = chip.children, width = text.getComputedTextLength() + 38;
+    rect.setAttribute("x", x);
+    rect.setAttribute("width", width);
+    circle.setAttribute("cx", x + 14);
+    text.setAttribute("x", x + 26);
+    x += width + 6;
+  }
+});
+$("dia").addEventListener("click", event => { const g = event.target.closest(".node"); if (g) show(g); });
+$("dia").addEventListener("keydown", event => {
+  const g = event.target.closest(".node");
+  if (g && (event.key === "Enter" || event.key === " ")) { event.preventDefault(); show(g); }
+});
+for (const b of document.querySelectorAll("[data-mode]")) b.onclick = () => setMode(b.dataset.mode);
+setMode("full");
+show($("dia").querySelector('[data-id="one"]'));
+</script>
+<script src="/static/activity.js"></script>
+</body>
+</html>

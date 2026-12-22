@@ -1,0 +1,37 @@
+[project]
+name = "aiprover-v2"
+version = "0.1.0"
+description = "A minimal prover: one agent, then several agents, then a formalization in Lean"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi",
+    "uvicorn",
+    "psutil",
+    "litellm",
+    "mcp>=2",
+    "openai-codex",
+    "numpy",
+    "scipy",
+    "sympy",
+    "claude-agent-sdk>=0.2.200",
+    "pypdf>=5",
+    "python-multipart",
+    "pywebview>=6",
+    "pywebview[qt]>=6; sys_platform == 'linux'",
+    "torch; sys_platform != 'darwin' or platform_machine == 'arm64'",  # PyTorch has no wheels for Intel Macs
+    "transformers>=4.51",
+]
+
+[tool.uv]
+package = false
+python-preference = "only-managed"  # a system Python may lie behind a link whose folder the sandbox would open
+
+# The CPU wheels of PyTorch on Linux, whereas PyPI's wheels for macOS already run on the CPU:
+# https://docs.astral.sh/uv/guides/integration/pytorch/
+[tool.uv.sources]
+torch = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true

@@ -1,0 +1,14 @@
+runs/
+.venv/
+.env
+models.json
+lean/.lake/
+lean/releases/
+libraries/
+__pycache__/
+node_modules/
+papers/
+.tools/
+.models.lock
+CLAUDE.md
+.ruff_cache/
