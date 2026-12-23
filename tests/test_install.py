@@ -44,6 +44,8 @@ class InstallTest(unittest.TestCase):
         self.assertEqual(installed(AIPROVER_VERSION="main"), "later")
         self.assertEqual(installed(AIPROVER_VERSION="v2.9.0"), "ninth")
         self.assertEqual(installed(), "tenth")
+        (root / "origin").rename(root / "moved")  # an installation follows the repository to a new address
+        self.assertEqual(installed(AIPROVER_REPO=(root / "moved").as_uri(), AIPROVER_VERSION="main"), "later")
 
 
 if __name__ == "__main__":

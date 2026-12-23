@@ -1,4 +1,4 @@
-# AIProver v2
+# AIProver
 
 AIProver takes a theorem in ordinary mathematical language, optionally with a proof or ideas, and returns a proof that the [Lean 4](https://lean-lang.org/) proof assistant has verified. No knowledge of Lean is required.
 
@@ -14,7 +14,7 @@ First, one agent works on the statement, and a referee judges whether its argume
 The following command, entered in a terminal, installs the application and everything it needs. The same command updates it to the latest release.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Logan-Cole-Luna/aiprover-v2/main/install | sh
+curl -fsSL https://raw.githubusercontent.com/AIProver/AIProver/main/install | sh
 ```
 
 The installation occupies about 20 GB and consists mostly of downloads. It supports macOS 14 or later on Apple silicon, and Linux distributions with glibc 2.34 or later, such as Ubuntu 22.04, Debian 12, and Fedora; on ARM processors, Linux requires glibc 2.39, as in Ubuntu 24.04. Windows is not supported. On Linux, the installer may ask for the administrator password in order to install missing system packages and, on Ubuntu 24.04, to activate the security profile that the sandbox requires.
@@ -41,6 +41,23 @@ The workflow `release` on GitHub tests the version in `pyproject.toml` with a co
 | [`lean/`](lean/CONTEXT.md) | The Lean project, which pins Lean and Mathlib |
 | [`app/`](app/CONTEXT.md) | The launcher of the application |
 | [`tests/`](tests/CONTEXT.md) | The tests |
+
+## Research and citation
+
+AIProver originates in the work of Jana et al. ([paper](https://arxiv.org/abs/2610.05367), [project page](https://aiprover.github.io/#harness)), whose [prover model](https://huggingface.co/prithwish-jana/aiprover-119b) and [harness](https://github.com/AIProver/AIProver-Harness) are published separately. The earlier version of this repository, an orchestration that also runs that model and carries projects from exploration to a written paper, continues as [aiprover-v1](https://github.com/Logan-Cole-Luna/aiprover-v1). Work that uses AIProver cites the paper:
+
+```bibtex
+@inproceedings{jana2026aiprover,
+  title     = {{AIProver}: Agentic Auto-Formalization of Mathematical Research via
+               Certificate-Driven Evolving Harness},
+  author    = {Jana, Prithwish and Hoang, Viet Bach and Luna, Logan and Pati, Viresh and
+               Singirikonda, Akash and Xie, Cy and Carbone, Lisa and Chen, Wuyang and
+               Moreira, Walter and Stubbs, Joe and Vishwanath, Sriram and Ganesh, Vijay},
+  booktitle = {International Conference on Learning Representations (ICLR)},
+  year      = {2027},
+  url       = {https://arxiv.org/abs/2610.05367}
+}
+```
 
 ## License
 

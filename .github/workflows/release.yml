@@ -29,12 +29,29 @@ jobs:
 
   release:
     needs: [version, tests]
+    # Also after a job without success, which the first step then judges.
+    if: ${{ !cancelled() && needs.version.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
+      actions: read
       contents: write
+    env:
+      TAG: ${{ needs.version.outputs.tag }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
     steps:
-      - run: gh release create "$TAG" --target "$GITHUB_SHA" --title "AIProver $TAG" --generate-notes
-        env:
-          TAG: ${{ needs.version.outputs.tag }}
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
+      # Every job must succeed, except that GitHub may have no free machine for macOS and cancel the job before it
+      # starts. The notes of the release then state it, whereas a failed test on macOS prevents the release.
+      - run: |
+          gh api "repos/$GH_REPO/actions/runs/$GITHUB_RUN_ID/jobs" --jq '.jobs[]
+            | select(.name != "release" and .conclusion != "success")
+            | if (.name | contains("macos")) and .conclusion == "cancelled" and (.runner_name // "") == ""
+              then "unavailable" else "failed: " + .name end' >jobs
+          cat jobs
+          if grep failed jobs; then exit 1; fi
+          if grep -q unavailable jobs; then
+            echo "::warning::No macOS machine was available, so this version is not tested on macOS."
+            echo "GitHub had no free macOS machine, so the tests of this version ran on Linux alone." >notes
+          fi
+          touch notes
+      - run: gh release create "$TAG" --target "$GITHUB_SHA" --title "AIProver $TAG" --notes-file notes --generate-notes
