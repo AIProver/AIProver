@@ -19,10 +19,9 @@ import time
 from fractions import Fraction
 from pathlib import Path
 
-import sandbox
-from utils import ROOT, SOURCE
-
-import lean
+from prover import sandbox
+from prover.lean import lean
+from prover.utils import LEAN_DIR, ROOT, SOURCE
 
 TOOLS = ROOT / ".tools"
 JULIA = TOOLS / "julia" / "bin" / "julia"
@@ -30,7 +29,7 @@ DEPOT = TOOLS / "depot"
 READY = TOOLS / "ready"  # written by ./setup once Julia and its packages are installed
 SMSG = TOOLS / "bin" / "smsg"  # SAT Modulo Symmetries, which ./setup builds
 SMS_OPTIONS = {"non010", "triangle-vars", "cutoff", "frequency"}  # the options of smsg that `c sms` lines pass
-LAUNCH = str(SOURCE / "launch.py")
+LAUNCH = str(SOURCE / "tools" / "launch.py")
 MAX_SECONDS = 1800
 MAX_TERMS = 200_000  # a polynomial that expands further is refused before it fills memory
 MAX_EXHAUSTIVE = 10**7  # the most points that `ff_points` enumerates
@@ -59,18 +58,18 @@ def seconds_of(seconds: int) -> int:
     return max(1, min(seconds, MAX_SECONDS))
 
 
-def cadical(tools) -> Path | None:
-    """CaDiCaL of the Lean toolchain of the session's project, if it has one."""
+def cadical(project) -> Path | None:
+    """CaDiCaL of the Lean toolchain of the Lean project `project`, if it has one."""
     try:
-        path = Path(lean.lean_environment(tools.lean_project)[0]).parent / "cadical"
+        path = Path(lean.lean_environment(project)[0]).parent / "cadical"
     except (OSError, RuntimeError):
         return None
     return path if path.exists() else None
 
 
-def available(tools) -> list[str]:
-    """The names of the tools whose programs this machine has."""
-    return ["ff_points"] + (["sat_solve"] if cadical(tools) else []) + (
+def available(project) -> list[str]:
+    """The names of the tools whose programs this machine has, for a session on the Lean project `project`."""
+    return ["ff_points"] + (["sat_solve"] if cadical(project) else []) + (
         ["singular", "msolve", "homotopy"] if READY.exists() else [])  # fmt: skip
 
 
@@ -351,7 +350,7 @@ def formula_text(tools, real: Path, arguments: list[str], deadline: float, lex: 
 
 def decide(tools, text: str, deadline: float, extra=(), proof: Path | None = None):
     """CaDiCaL's answer on `text` with the clauses `extra`, a satisfying assignment, the seconds, and the output."""
-    solver, seconds = cadical(tools), max(1, round(deadline - time.monotonic()))
+    solver, seconds = cadical(tools.lean_project), max(1, round(deadline - time.monotonic()))
     with tempfile.TemporaryDirectory(dir=tools.folder) as scratch:
         formula, witness = Path(scratch, "formula.cnf"), Path(scratch, "witness")
         formula.write_text(append(text, list(extra)))
@@ -544,8 +543,6 @@ def homotopy(tools, path: str, certify: bool, seconds: int, decompose: bool = Fa
 
 
 if __name__ == "__main__":  # for ./setup
-    from tools import Tools
-
-    missing = sorted({"ff_points", "sat_solve", "singular", "msolve", "homotopy"} - set(available(Tools(ROOT))))
+    missing = sorted({"ff_points", "sat_solve", "singular", "msolve", "homotopy"} - set(available(LEAN_DIR)))
     print(f"Tools without their programs: {', '.join(missing)}." if missing else "All computation tools are available."
           + ("" if SMSG.exists() else " Without smsg, sat_solve offers no search of graphs."))

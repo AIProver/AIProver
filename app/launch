@@ -7,7 +7,7 @@ export PATH="$PWD/.tools/node/bin:$HOME/.local/bin:$HOME/.elan/bin:$PATH"  # the
 mkdir -p "${AIPROVER_RUNS:-runs}"
 log=$(cd "${AIPROVER_RUNS:-runs}" && pwd)/server.log
 
-.venv/bin/python prover/window.py >>"$log" 2>&1 </dev/null && exit 0
+.venv/bin/python prover/server/window.py >>"$log" 2>&1 </dev/null && exit 0
 message="the window stopped; see $log."
 echo "AIProver: $message" >>"$log"
 if command -v notify-send >/dev/null; then notify-send AIProver "$message" 2>/dev/null

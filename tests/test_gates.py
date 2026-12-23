@@ -2,10 +2,8 @@
 
 import unittest
 
-import gates
-from utils import LEAN_DIR
-
-import lean
+from prover.lean import gates, lean
+from prover.utils import LEAN_DIR
 
 MATHLIB = LEAN_DIR / ".lake/packages/mathlib/.lake/build/lib/lean/Mathlib.olean"
 DEFINITIONS = "import Mathlib\n\ndef double (n : ℕ) : ℕ := 2 * n\n\n"

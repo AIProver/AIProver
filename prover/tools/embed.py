@@ -28,7 +28,8 @@ from pathlib import Path
 
 import numpy as np
 import psutil
-from utils import LEAN_DIR, locked
+
+from prover.utils import LEAN_DIR, locked
 
 DATASET = "https://huggingface.co/datasets/LoganLuna/aiprover-mathlib-index/resolve"
 # The commit of each release's revision; every revision holds the same model.
@@ -198,7 +199,7 @@ if __name__ == "__main__":
     if sys.argv[1:] == ["--serve"]:
         serve()
     else:
-        import lean
+        from prover.lean import lean
 
         release = sys.argv[1] if len(sys.argv) > 1 else lean.PINNED
         if not download(lean.lean_dir(release), release):

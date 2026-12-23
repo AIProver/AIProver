@@ -5,10 +5,10 @@ import subprocess
 import time
 import unittest
 
-import processes
 import psutil
-import server
 from fastapi.testclient import TestClient
+
+from prover.server import processes, server
 
 TREE = ["sh", "-c", "sleep 60 & sleep 60; wait"]
 

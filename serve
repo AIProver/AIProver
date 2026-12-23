@@ -2,4 +2,4 @@
 # Start the AIProver v2 server on 127.0.0.1, at the port PORT or 8450.
 cd "$(dirname "$0")" || exit 1
 export PATH="$PWD/.tools/node/bin:$HOME/.local/bin:$HOME/.elan/bin:$PATH"
-exec .venv/bin/python -m uvicorn --app-dir prover server:app --host 127.0.0.1 --port "${PORT:-8450}"
+exec .venv/bin/python -m uvicorn prover.server.server:app --host 127.0.0.1 --port "${PORT:-8450}"

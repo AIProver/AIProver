@@ -7,18 +7,16 @@ import sys
 import tempfile
 import unittest
 import urllib.request
-from pathlib import Path
 
-import window
+from prover.server import window
 
-PROVER = Path(window.__file__).parent
 # Opens the window, then checks the page, a download, links to another site, and a second start; Qt starts once
 # per process, hence a process of its own.
 SCRIPT = """
 import json, subprocess, sys, time, webbrowser
 from pathlib import Path
 import webview
-import window
+from prover.server import window
 from qtpy.QtWidgets import QFileDialog
 
 saved, opened, found = Path(sys.argv[1]) / "saved.css", [], {}
@@ -81,7 +79,7 @@ class WindowTest(unittest.TestCase):
     def test_window(self):
         with tempfile.TemporaryDirectory() as folder:
             environment = os.environ | {"AIPROVER_RUNS": folder, "QT_QPA_PLATFORM": "offscreen"}
-            done = subprocess.run([sys.executable, "-c", SCRIPT, folder], cwd=PROVER, env=environment,
+            done = subprocess.run([sys.executable, "-c", SCRIPT, folder], env=environment,
                                   capture_output=True, text=True, timeout=180)  # fmt: skip
             self.assertEqual(done.returncode, 0, done.stderr[-3000:])
             found = json.loads(done.stdout.splitlines()[-1])

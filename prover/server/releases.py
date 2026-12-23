@@ -16,14 +16,13 @@ import sys
 import time
 from pathlib import Path
 
-import embed
 import psutil
-import search
-from utils import LEAN_DIR, SOURCE, locked, read_json, tail, write_json
 
-import lean
+from prover.lean import lean
+from prover.tools import embed, search
+from prover.utils import LEAN_DIR, SOURCE, locked, read_json, tail, write_json
 
-INSTALLER = str(SOURCE / "releases.py")
+INSTALLER = str(SOURCE / "server" / "releases.py")
 RELEASES = LEAN_DIR / "releases"
 INSTALL_LOCK = RELEASES / ".install.lock"
 RELEASE_BYTES = int(8.3 * 2**30)  # the compiled Mathlib of a release, about 7 GB, and its indexes, about 1.3 GB

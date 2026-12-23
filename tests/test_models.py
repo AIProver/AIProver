@@ -11,19 +11,14 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-import accounts
 import anyio
-import claude
-import clients
-import codex
-import endpoints
-import hosted
 import litellm
-import models
 from claude_agent_sdk import AssistantMessage, ResultMessage, StreamEvent, TextBlock
 from claude_agent_sdk._internal.transport.subprocess_cli import SubprocessCLITransport
 from litellm.types.utils import Delta
-from utils import SOURCE
+
+from prover.models import accounts, claude, clients, codex, endpoints, hosted, models
+from prover.utils import SOURCE
 
 CHOICE = {"claude": {"provider": "claude", "model": "claude-sonnet-5-5", "effort": "high"},
           "codex": {"provider": "codex", "model": "gpt-6-astra", "effort": ""},
@@ -87,7 +82,7 @@ class Catalog(Case):
         self.assertEqual(models.validate(CHOICE["claude"]), CHOICE["claude"])
         for bad in ({"provider": "claude", "model": "nope"}, CHOICE["litellm"] | {"effort": "high"}):
             self.assertRaises(ValueError, models.validate, bad)
-        with patch("hosted.probe") as probe:
+        with patch("prover.models.hosted.probe") as probe:
             models.add_model({"name": "a/b", "model": "openai/m", "api_base": "http://e/v1", "api_key": "secret-key"})
         self.assertEqual(probe.call_args.args[0]["api_key"], "secret-key")
         self.assertTrue(models.catalog()["litellm"][1]["free"])
@@ -98,7 +93,7 @@ class Catalog(Case):
         for entry, error in (({"name": "a/b", "model": "openai/m"}, None), ({"name": "down", "model": "openai/m"}, RuntimeError("refused"))):
             with patch("litellm.completion", side_effect=error), self.assertRaises(ValueError):
                 models.add_model(entry)
-        with patch("hosted.probe"):  # a change keeps the key at the same address alone
+        with patch("prover.models.hosted.probe"):  # a change keeps the key at the same address alone
             for base, key in (("http://e/v1", "secret-key"), ("http://f/v1", None)):
                 models.add_model({"name": "a/b", "model": "openai/n", "api_base": base, "api_key": ""}, replace=True)
                 entry = models.entry_of("a/b")
@@ -232,7 +227,7 @@ class Claude(Case):
         o = self.options
         self.assertEqual(self.prompt, "the prompt")
         server = o.mcp_servers["lab"]
-        self.assertEqual(server["args"][0], str(SOURCE / "tools.py"))
+        self.assertEqual(server["args"][0], str(SOURCE / "tools" / "tools.py"))
         self.assertEqual(json.loads(server["args"][1]), {"folder": str(self.folder), "reads": [str(self.root)]})
         self.assertNotIn("ANTHROPIC_API_KEY", o.env)  # kept from this process's environment
         for name in ("OPENAI_API_KEY", "OTHER_API_KEY", "GH_TOKEN"):
@@ -335,7 +330,7 @@ class Codex(Case):
         options = self.fake.options
         self.assertEqual((self.fake.prompt, options["sandbox"], options["ephemeral"]), ("the prompt", codex.Sandbox.read_only, True))
         self.assertEqual(options["config"]["agents"], {"enabled": False})
-        self.assertEqual(options["config"]["mcp_servers"]["lab"]["args"][0], str(SOURCE / "tools.py"))
+        self.assertEqual(options["config"]["mcp_servers"]["lab"]["args"][0], str(SOURCE / "tools" / "tools.py"))
         self.assertEqual(len((self.folder / "events.jsonl").read_text().splitlines()), 2)
         self.assertEqual(self.run_codex(used(10**7, 0, 10**6), said("hi"), completed(), model="gpt-unpriced"), ("hi", 0.0))
         with patch.object(codex, "Codex") as client:

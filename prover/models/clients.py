@@ -7,7 +7,7 @@ import sys
 import time
 from pathlib import Path
 
-from utils import SOURCE, write_json
+from prover.utils import SOURCE, write_json
 
 SESSION_SECONDS = 3 * 3600  # of a session, unless its run sets another limit
 # Longer than the wait for the Lean lock (1200 s) plus a check (600 s).
@@ -78,4 +78,4 @@ def hidden_env(provider: str) -> dict:
 
 def tool_server(tools: dict) -> dict:
     """The command of tools.py as a server of `Tools(**tools)`."""
-    return {"command": sys.executable, "args": [str(SOURCE / "tools.py"), json.dumps(tools, default=str)]}
+    return {"command": sys.executable, "args": [str(SOURCE / "tools" / "tools.py"), json.dumps(tools, default=str)]}

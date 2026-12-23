@@ -20,8 +20,8 @@ import threading
 import time
 from pathlib import Path
 
-from clients import child_env
-from utils import kill_tree
+from prover.models.clients import child_env
+from prover.utils import kill_tree
 
 INSTALL_CLAUDE = "curl -fsSL https://claude.ai/install.sh | bash"
 ADDRESS = re.compile(rb"https://\S+/oauth/authorize\?\S+")
@@ -43,7 +43,7 @@ class AccountError(Exception):
 
 def claude_program() -> str:
     """The program of the SDK, so that sign-in and sessions share one version."""
-    from claude import PROGRAM
+    from prover.models.claude import PROGRAM
 
     return str(PROGRAM) if PROGRAM.exists() else "claude"
 
@@ -52,7 +52,7 @@ def read_account(service: str) -> str | None:
     """The account a service's program is signed in to, as text."""
     try:
         if service == "codex":
-            from codex import connect
+            from prover.models.codex import connect
 
             with connect() as codex:
                 account = codex.account().account
@@ -93,7 +93,7 @@ def start(service: str) -> dict:
     with lock:
         close()
         if service == "codex":
-            from codex import connect
+            from prover.models.codex import connect
 
             waiting = connect()
             try:

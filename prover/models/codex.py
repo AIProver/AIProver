@@ -5,7 +5,9 @@ import json
 import threading
 from pathlib import Path
 
-from clients import (
+from openai_codex import ApprovalMode, Codex, CodexConfig, Sandbox
+
+from prover.models.clients import (
     SERVER_ENV,
     TOOL_SECONDS,
     Progress,
@@ -14,7 +16,6 @@ from clients import (
     seconds_of,
     tool_server,
 )
-from openai_codex import ApprovalMode, Codex, CodexConfig, Sandbox
 
 # The features that give the model a tool of its own.
 DISABLED_FEATURES = (

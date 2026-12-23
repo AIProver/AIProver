@@ -15,10 +15,11 @@ import urllib.request
 import webbrowser
 from pathlib import Path
 
-import server
 import uvicorn
 import webview
-from utils import RUNS
+
+from prover.server import server
+from prover.utils import RUNS
 
 LOCK, ADDRESS = RUNS / ".app.lock", RUNS / ".app.json"
 RAISE_SECONDS = 60

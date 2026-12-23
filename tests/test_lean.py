@@ -6,12 +6,11 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-import sandbox
-import tools
-from tools import Tools
-from utils import LEAN_DIR, ROOT
-
-import lean
+from prover import sandbox
+from prover.lean import lean
+from prover.tools import tools
+from prover.tools.tools import Tools
+from prover.utils import LEAN_DIR, ROOT
 
 MATHLIB = LEAN_DIR / ".lake/packages/mathlib/.lake/build/lib/lean/Mathlib.olean"
 STATEMENT = "import Mathlib\n\ndef f (n : ℕ) : ℕ := n + 1\n\ntheorem solution (n : ℕ) : f n = n + 1 := by sorry\n"

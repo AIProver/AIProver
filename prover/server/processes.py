@@ -9,9 +9,10 @@ from collections import defaultdict
 from pathlib import Path
 
 import psutil
-from utils import LEAN_DIR, RUNS, SOURCE, read_json
 
-RUN_PY = str(SOURCE / "run.py")
+from prover.utils import LEAN_DIR, RUNS, SOURCE, read_json
+
+RUN_PY = str(SOURCE / "stages" / "run.py")
 EMBED_PID = LEAN_DIR / ".lake" / "embeddings" / "embed.pid"  # written by embed.serve
 INTERPRETERS = ("python", "node", "bun", "deno")
 SCRIPTS = (".py", ".js", ".mjs", ".cjs")

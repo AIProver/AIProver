@@ -11,9 +11,9 @@ from pathlib import Path
 from unittest.mock import patch
 
 import psutil
-import sandbox
-import server
-import utils
+
+from prover import sandbox, utils
+from prover.server import server
 
 # A program that starts another one in a group of its own, writes its id to a file, and waits.
 NESTED = ("import subprocess, sys, time\n"
@@ -64,9 +64,9 @@ class Processes(unittest.TestCase):
 
     def test_request_to_end_and_lost_parent(self):
         """The programs of a process end when it is asked to end, and, if it serves its parent, when that is gone."""
-        serve = ("import sys, utils\nutils.end_children_on_exit(serve_parent=bool(int(sys.argv[3])))\n"
+        serve = ("import sys\nfrom prover import utils\nutils.end_children_on_exit(serve_parent=bool(int(sys.argv[3])))\n"
                  "utils.run_group([sys.executable, '-c', sys.argv[4], sys.argv[1], sys.argv[2]], 60)")  # fmt: skip
-        environment = os.environ | {"PYTHONPATH": str(utils.SOURCE)}
+        environment = os.environ | {"PYTHONPATH": str(utils.ROOT)}
         for parent_dies in (False, True):
             self.file.unlink(missing_ok=True)
             command = [sys.executable, "-c", serve, str(self.file), "60", str(int(parent_dies)), NESTED]

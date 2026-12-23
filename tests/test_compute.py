@@ -5,8 +5,9 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-import compute
-from tools import Tools
+from prover.tools import compute
+from prover.tools.tools import Tools
+from prover.utils import LEAN_DIR
 
 
 class FolderTest(unittest.TestCase):
@@ -35,7 +36,7 @@ class ComputeTest(FolderTest):
         self.assertIn("error: q is a prime", self.tools.ff_points(circle, q=12))
         self.assertIn("error: line 2", self.tools.ff_points(self.write("bad.txt", "vars x\nexp(x)\n")))
 
-    @unittest.skipUnless(compute.cadical(Tools(".")), "no CaDiCaL in the Lean toolchain")
+    @unittest.skipUnless(compute.cadical(LEAN_DIR), "no CaDiCaL in the Lean toolchain")
     def test_sat_solve(self):
         # The clause a or b has three models, of which the lex-leader constraint a <= b keeps two.
         formula = self.write("or.cnf", "c var 1 a\nc var 2 b\nc lex 1 2\np cnf 2 1\n1 2 0\n")

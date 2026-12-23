@@ -5,10 +5,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-import library
-import utils
-
-import lean
+from prover import utils
+from prover.lean import lean, library
 
 MATHLIB = utils.LEAN_DIR / ".lake/packages/mathlib/.lake/build/lib/lean/Mathlib.olean"
 BASE = "import Mathlib\n\ndef dbl (n : ℕ) : ℕ := 2 * n\n\n@[simp] theorem dbl_add (a b : ℕ) : dbl (a + b) = dbl a + dbl b := by\n  unfold dbl\n  ring\n"

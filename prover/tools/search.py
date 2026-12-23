@@ -25,13 +25,12 @@ import zlib
 from html.parser import HTMLParser
 from pathlib import Path
 
-import embed
-import library
 import numpy as np
-import sandbox
-from utils import LEAN_DIR, ROOT, SOURCE, locked, write_atomic
 
-import lean
+from prover import sandbox
+from prover.lean import lean, library
+from prover.tools import embed
+from prover.utils import LEAN_DIR, ROOT, SOURCE, locked, write_atomic
 
 K1, B = 1.2, 0.75
 CANDIDATES, FUSION_K = 100, 60  # the declarations taken from each ranking, and the constant of the fusion
@@ -213,8 +212,8 @@ def build_index(project, extract: bool = True) -> None:
     if extract:
         binary, lean_path = lean.lean_environment(Path(project))
         with locked(lean.LOCK_FILES, lean.LOCK_SECONDS):
-            code, log = sandbox.run([binary, str(SOURCE / "declarations.lean")], folder,
-                                    [str(Path(binary).parent.parent), str(SOURCE), *lean_path], EXTRACT_SECONDS,
+            code, log = sandbox.run([binary, str(SOURCE / "tools" / "declarations.lean")], folder,
+                                    [str(Path(binary).parent.parent), str(SOURCE / "tools"), *lean_path], EXTRACT_SECONDS,
                                     lean.MEMORY_GB, {"LEAN_PATH": ":".join(lean_path), "DECLARATIONS": str(output)})  # fmt: skip
         if code != 0:
             raise RuntimeError(f"the extraction of declarations failed: {log}")

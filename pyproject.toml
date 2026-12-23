@@ -23,8 +23,15 @@ dependencies = [
     "transformers>=4.51",
 ]
 
+[build-system]
+requires = ["uv_build>=0.13,<0.14"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-name = "prover"
+module-root = ""
+
 [tool.uv]
-package = false
 python-preference = "only-managed"  # a system Python may lie behind a link whose folder the sandbox would open
 
 # The CPU wheels of PyTorch on Linux, whereas PyPI's wheels for macOS already run on the CPU:

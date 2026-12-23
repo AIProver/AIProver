@@ -17,7 +17,8 @@ from claude_agent_sdk import (
     StreamEvent,
     TextBlock,
 )
-from clients import (
+
+from prover.models.clients import (
     SERVER_ENV,
     TOOL_SECONDS,
     Progress,

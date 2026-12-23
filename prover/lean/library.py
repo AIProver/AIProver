@@ -9,9 +9,8 @@ import shutil
 import tempfile
 from pathlib import Path
 
-import utils
-
-import lean
+from prover import utils
+from prover.lean import lean
 
 NAME = re.compile(r"[A-Za-z0-9_-]{1,64}")
 KINDS = "theorem|lemma|def|abbrev|structure|inductive|class|instance"

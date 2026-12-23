@@ -6,8 +6,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-import search
-import tools
+from prover.tools import search, tools
 
 FEED = """<?xml version="1.0" encoding="UTF-8"?>
 <feed xmlns="http://www.w3.org/2005/Atom">

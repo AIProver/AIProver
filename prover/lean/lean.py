@@ -12,8 +12,8 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-import sandbox
-from utils import LEAN_DIR, json_lines, locked
+from prover import sandbox
+from prover.utils import LEAN_DIR, json_lines, locked
 
 # The memory of one check beyond the files of Mathlib, which programs share.
 MEMORY_GB = float(os.environ.get("LEAN_MEMORY_GB") or min(8, sandbox.TOTAL_GB / 2))

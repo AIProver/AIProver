@@ -16,16 +16,13 @@ import traceback
 from importlib import metadata
 from pathlib import Path
 
-import argue
-import formalize
-import informalize
-import library
-import models
 import pypdf
-import utils
-from clients import SessionError
 
-import lean
+from prover import utils
+from prover.lean import lean, library
+from prover.models import models
+from prover.models.clients import SessionError
+from prover.stages import argue, formalize, informalize
 
 MODES = ("full", "prove", "formalize")
 ERROR_CHARS = 4000  # of an error in the state; the log keeps all of it

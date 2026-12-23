@@ -9,11 +9,11 @@ import zipfile
 from pathlib import Path
 from unittest import mock
 
-import run
-import server
 from fastapi.testclient import TestClient
 
-import lean
+from prover.lean import lean
+from prover.server import server
+from prover.stages import run
 
 RUN_ID = "20260101_000000_000001"
 NAMES = ["Algebra", "Sets"]
@@ -31,15 +31,15 @@ class ServerTest(unittest.TestCase):
         self.runs = Path(tmp.name) / "runs"
         self.runs.mkdir()
         self.live = {}
-        self.popen = self.patch("server.subprocess.Popen")
-        self.patch("server.RUNS", self.runs)
-        self.patch("server.live_runs", side_effect=lambda: self.live)
-        self.kill_tree = self.patch("server.kill_tree")
-        self.patch("server.models.validate", side_effect=lambda choice: choice)
-        self.account = self.patch("server.accounts.account", return_value="someone")
-        self.add = self.patch("server.library.add")
-        self.patch("server.library.names", return_value=NAMES)
-        self.patch("server.lean.installed", return_value=[lean.PINNED, "v4.28.0"])
+        self.popen = self.patch("prover.server.server.subprocess.Popen")
+        self.patch("prover.server.server.RUNS", self.runs)
+        self.patch("prover.server.server.live_runs", side_effect=lambda: self.live)
+        self.kill_tree = self.patch("prover.server.server.kill_tree")
+        self.patch("prover.server.server.models.validate", side_effect=lambda choice: choice)
+        self.account = self.patch("prover.server.server.accounts.account", return_value="someone")
+        self.add = self.patch("prover.server.server.library.add")
+        self.patch("prover.server.server.library.names", return_value=NAMES)
+        self.patch("prover.server.server.lean.installed", return_value=[lean.PINNED, "v4.28.0"])
         self.client = TestClient(server.app, base_url="http://127.0.0.1")
 
     def patch(self, target, *args, **options):
@@ -65,7 +65,7 @@ class ServerTest(unittest.TestCase):
         """Asserts that the run process of `folder` was started."""
         self.popen.assert_called_once()
         args = self.popen.call_args.args[0]
-        self.assertEqual(args, [sys.executable, str(server.SOURCE / "run.py"), str(folder)])
+        self.assertEqual(args, [sys.executable, str(server.SOURCE / "stages" / "run.py"), str(folder)])
 
 
 class RoutesTest(ServerTest):
@@ -88,16 +88,16 @@ class RoutesTest(ServerTest):
         self.assertEqual((response.status_code, response.json()["detail"]), (400, "the file has an error"))
 
     def test_release_install_and_removal(self):
-        self.patch("server.releases.overview", return_value={"installed": []})
+        self.patch("prover.server.server.releases.overview", return_value={"installed": []})
         self.assertEqual(self.client.get("/api/releases/state").json(), {"installed": []})
-        with mock.patch("server.releases.start") as start:
+        with mock.patch("prover.server.server.releases.start") as start:
             self.assertEqual(self.client.post("/api/releases/v4.29.0").status_code, 200)
             start.side_effect = ValueError("the release v4.27.0 is being installed")
             response = self.client.post("/api/releases/v4.29.0")
         self.assertEqual((response.status_code, response.json()["detail"]), (409, "the release v4.27.0 is being installed"))
         self.live = {str(self.make_run(lean="v4.27.0")): PROCESS, str(self.make_run("20260101_000000_000002")): PROCESS}
-        self.patch("server.library.release_of", side_effect=lambda name: {"Sets": "v4.26.0"}.get(name, lean.PINNED))
-        with mock.patch("server.releases.remove") as remove:
+        self.patch("prover.server.server.library.release_of", side_effect=lambda name: {"Sets": "v4.26.0"}.get(name, lean.PINNED))
+        with mock.patch("prover.server.server.releases.remove") as remove:
             self.assertEqual(self.client.delete("/api/releases/v4.29.0").status_code, 200)
             remove.assert_called_once_with("v4.29.0", {"v4.27.0", lean.PINNED}, {"v4.26.0", lean.PINNED})
             remove.side_effect = ValueError("the pinned release cannot be removed")
@@ -136,7 +136,7 @@ class SubmitTest(ServerTest):
         self.account.return_value = None
         refusal = self.submit()
         self.assertEqual((refusal.status_code, "sign in to Claude" in refusal.json()["detail"]), (401, True))
-        self.patch("server.models.validate", side_effect=ValueError("unknown model"))
+        self.patch("prover.server.server.models.validate", side_effect=ValueError("unknown model"))
         self.assertEqual(self.submit().json()["detail"], "unknown model")
         self.assertEqual(list(self.runs.iterdir()), [])
         self.popen.assert_not_called()

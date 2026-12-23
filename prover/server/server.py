@@ -26,7 +26,8 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 from starlette.background import BackgroundTask
 from starlette.middleware.trustedhost import TrustedHostMiddleware
-from utils import (
+
+from prover.utils import (
     ROOT,
     RUNS,
     SOURCE,
@@ -49,19 +50,13 @@ def load_env(path):
 
 load_env(ROOT / ".env")
 
-import accounts
-import clients
-import gates
-import library
-import models
-import processes
-import releases
-import run
-import sandbox
+from prover import sandbox
+from prover.lean import gates, lean, library
+from prover.models import accounts, clients, models
+from prover.server import processes, releases
+from prover.stages import run
 
-import lean
-
-RUN_PY, TOOLS = processes.RUN_PY, SOURCE / "tools.py"
+RUN_PY, TOOLS = processes.RUN_PY, SOURCE / "tools" / "tools.py"
 TERMINATE_SECONDS = 20
 MAX_USD = 1000  # the most that the page may set as the limit of one stage
 MAX_RUNS = int(os.environ.get("AIPROVER_MAX_RUNS") or 4)  # runs in progress at once

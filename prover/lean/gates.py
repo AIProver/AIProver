@@ -5,9 +5,8 @@ A task is the text of a file up to and including one `theorem ... := by sorry`, 
 
 import re
 
-from library import DECLARATION, KINDS
-
-import lean
+from prover.lean import lean
+from prover.lean.library import DECLARATION, KINDS
 
 LEMMA_NAME = re.compile(r"[A-Za-z0-9_'.]{1,64}")
 RESERVED = {"solution", "stated", "final_check"}

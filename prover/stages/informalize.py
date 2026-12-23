@@ -5,8 +5,8 @@ lemmas to their Lean names is generated, not written by the model."""
 
 import re
 
-import argue
-import utils
+from prover import utils
+from prover.stages import argue
 
 FILES = {"proved": "solution.lean", "disproved": "refutation.lean"}
 KINDS = {"proved": "proof", "disproved": "disproof: the theorem `solution` proves the negation of the source's claim"}

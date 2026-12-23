@@ -10,11 +10,8 @@ import re
 from concurrent.futures import ThreadPoolExecutor
 from itertools import accumulate
 
-import gates
-import library
-from utils import answer, prompt
-
-import lean
+from prover.lean import gates, lean, library
+from prover.utils import answer, prompt
 
 ATTEMPTS, AUDITS, PARALLEL = 3, 3, 2
 ESCALATIONS = 4  # rounds of proving the lemmas that end in escalations

@@ -22,9 +22,9 @@ litellm.suppress_debug_info = True
 logging.getLogger("LiteLLM").setLevel(logging.ERROR)
 warnings.filterwarnings("ignore", module="pydantic")  # LiteLLM's own objects warn whenever they are written
 
-from clients import Progress, SessionError, files_of, seconds_of
-from endpoints import is_local, key_of, prices_of
-from tools import Tools
+from prover.models.clients import Progress, SessionError, files_of, seconds_of
+from prover.models.endpoints import is_local, key_of, prices_of
+from prover.tools.tools import Tools
 
 TURNS = 200  # replies of a session, unless its run sets another limit
 NEAR = 0.8  # of a limit, from which on the model is told to finish

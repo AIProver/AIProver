@@ -11,11 +11,10 @@ import zlib
 from pathlib import Path
 from unittest import mock
 
-import embed
 import numpy as np
-import search
 
-import lean
+from prover.lean import lean
+from prover.tools import embed, search
 from tests.test_search import DECLARATIONS
 
 
@@ -37,7 +36,7 @@ class DownloadTest(unittest.TestCase):
                                        ("restarted", reply(b"new", 200), b"new"), ("whole", refused, b"abc")):
             path = self.root / name
             Path(f"{path}.part").write_bytes(b"abc")
-            with mock.patch("embed.urllib.request.urlopen", side_effect=[answer]) as urlopen:
+            with mock.patch("prover.tools.embed.urllib.request.urlopen", side_effect=[answer]) as urlopen:
                 embed.fetch("https://host/file", path)
                 embed.fetch("https://host/file", path)  # present: no request
             self.assertEqual(path.read_bytes(), expected)
@@ -51,7 +50,7 @@ class DownloadTest(unittest.TestCase):
             urls.append(url)
             path.write_text(documents if path.name == "documents.jsonl" else "x")
 
-        with mock.patch("embed.MODEL", self.root / "model"), mock.patch("embed.fetch", side_effect=fetch):
+        with mock.patch("prover.tools.embed.MODEL", self.root / "model"), mock.patch("prover.tools.embed.fetch", side_effect=fetch):
             self.assertFalse(embed.download(self.root / "project", "v4.28.0"))
             self.assertEqual(urls, [])
             self.assertTrue(embed.download(self.root / "project", "v4.35.0"))
@@ -84,16 +83,16 @@ class FusionTest(unittest.TestCase):
 
     def test_search_with_vectors_and_fallback_to_keywords(self):
         keywords = search.search_declarations(self.project, "Gauss", 1)
-        with mock.patch("embed.query_vector") as query_vector:  # the project has no embedding index
+        with mock.patch("prover.tools.embed.query_vector") as query_vector:  # the project has no embedding index
             self.assertEqual(search.search_declarations(self.project, "Gauss", 1), keywords)
         query_vector.assert_not_called()
         folder = embed.folder(self.project)
         folder.mkdir(parents=True)
         np.save(folder / "embeddings.npy", np.eye(3, dtype=np.float16))
         np.save(folder / "names.npy", np.array([zlib.crc32(d["name"].encode()) for d in DECLARATIONS], np.uint32))
-        with mock.patch("embed.query_vector", return_value=None):
+        with mock.patch("prover.tools.embed.query_vector", return_value=None):
             self.assertEqual(search.search_declarations(self.project, "Gauss", 1), keywords)
-        with mock.patch("embed.query_vector", return_value=np.array([0, 0.6, 0.8], np.float32)):
+        with mock.patch("prover.tools.embed.query_vector", return_value=np.array([0, 0.6, 0.8], np.float32)):
             codes = embed.nearest(self.project, "sum", 3).tolist()
             self.assertEqual(codes, [zlib.crc32(DECLARATIONS[i]["name"].encode()) for i in (2, 1, 0)])
             self.assertIn("Finset.sum_range_id_mul_two", search.search_declarations(self.project, "prime", 3))
@@ -106,27 +105,27 @@ class ServiceTest(unittest.TestCase):
         shared = Path(tmp.name)
         (shared / "model").mkdir()
         for target, value in (("SHARED", shared), ("MODEL", shared / "model"), ("SOCKET", shared / "embed.sock")):
-            patcher = mock.patch(f"embed.{target}", value)
+            patcher = mock.patch(f"prover.tools.embed.{target}", value)
             patcher.start()
             self.addCleanup(patcher.stop)
         self.model = shared / "model" / "model.safetensors"
 
     def test_first_query_starts_one_service_once_a_model_exists(self):
-        with mock.patch("embed.subprocess.run") as run:
+        with mock.patch("prover.tools.embed.subprocess.run") as run:
             self.assertIsNone(embed.query_vector("sum"))
         run.assert_not_called()
         self.model.touch()
-        with mock.patch("embed.ask", side_effect=[None, None, None, np.ones(2)]), \
-                mock.patch("embed.alive", return_value=True), \
-                mock.patch("embed.subprocess.run") as run, mock.patch("embed.time.sleep"):  # fmt: skip
+        with mock.patch("prover.tools.embed.ask", side_effect=[None, None, None, np.ones(2)]), \
+                mock.patch("prover.tools.embed.alive", return_value=True), \
+                mock.patch("prover.tools.embed.subprocess.run") as run, mock.patch("prover.tools.embed.time.sleep"):  # fmt: skip
             self.assertEqual(embed.query_vector("sum").tolist(), [1, 1])
         self.assertEqual(run.call_count, 1)
         self.assertEqual(run.call_args.args[0][-1], "--serve")
 
     def test_a_service_that_dies_gives_none(self):
         self.model.touch()
-        with mock.patch("embed.ask", return_value=None), mock.patch("embed.alive", return_value=False), \
-                mock.patch("embed.subprocess.run"), mock.patch("embed.time.sleep"):
+        with mock.patch("prover.tools.embed.ask", return_value=None), mock.patch("prover.tools.embed.alive", return_value=False), \
+                mock.patch("prover.tools.embed.subprocess.run"), mock.patch("prover.tools.embed.time.sleep"):
             self.assertIsNone(embed.query_vector("sum"))
 
 
@@ -137,7 +136,7 @@ class RealQueryTest(unittest.TestCase):
         if not embed.alive():  # the service that the test starts ends with it
             self.addCleanup(lambda: os.kill(int((embed.SHARED / "embed.pid").read_text()), signal.SIGTERM))
         query = "fundamental theorem of algebra"
-        with mock.patch("embed.START_SECONDS", 600):  # the disk is busy right after an installation
+        with mock.patch("prover.tools.embed.START_SECONDS", 600):  # the disk is busy right after an installation
             self.assertEqual(embed.query_vector(query).shape, (1024,))
         found = search.search_declarations(lean.lean_dir(), query, 5)
         self.assertIn("Complex.isAlgClosed", found)

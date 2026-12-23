@@ -10,12 +10,10 @@ import sys
 import time
 from pathlib import Path
 
-import compute
-import sandbox
-import search
-from utils import end_children_on_exit, json_lines, locked, tail
-
-import lean
+from prover import sandbox
+from prover.lean import lean
+from prover.tools import compute, search
+from prover.utils import end_children_on_exit, json_lines, locked, tail
 
 KINDS = ("plan", "positive", "negative")
 RUN_TIMEOUT = 300
@@ -237,7 +235,7 @@ class Tools:
         end with the alerts for this agent that it has not yet seen."""
         names = ["read_file", "list_files", "write_file", "edit_file", "run_python", "lean_check",
                  *(["search_mathlib"] if search.indexed(self.lean_project) or self.library else []), "search_papers",
-                 "read_paper", *compute.available(self),
+                 "read_paper", *compute.available(self.lean_project),
                  *(["read_findings", *(["post_finding"] if self.post else [])] if self.ledger else [])]  # fmt: skip
 
         def offer(function):

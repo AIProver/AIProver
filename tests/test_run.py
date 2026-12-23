@@ -10,15 +10,12 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-import argue
-import gates
-import library
-import models
 import pypdf
-import run
-import utils
 
-import lean
+from prover import utils
+from prover.lean import gates, lean, library
+from prover.models import models
+from prover.stages import argue, run
 
 STATEMENT = "import Mathlib\n\n-- SOURCE-MARKER\ndef f (n : Nat) : Nat := n\n\ntheorem solution (n : Nat) : f n = n := by sorry\n"
 DEFINITIONS, HEADER = lean.split_statement(STATEMENT)

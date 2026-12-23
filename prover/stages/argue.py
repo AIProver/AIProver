@@ -7,7 +7,7 @@ same ledger, each with the budget of one of its first rounds.
 
 from concurrent.futures import ThreadPoolExecutor
 
-from utils import answer, json_lines, prompt
+from prover.utils import answer, json_lines, prompt
 
 OUTCOMES = ("argument", "refuted", "open")
 ROUNDS = {1: 3, 2: 2}

@@ -7,9 +7,9 @@ import contextlib
 import importlib
 from pathlib import Path
 
-from clients import SessionError, files_of, reply_file, seconds_of
-from endpoints import find, key_of, prices_of
-from utils import ROOT, locked, read_json, write_json
+from prover.models.clients import SessionError, files_of, reply_file, seconds_of
+from prover.models.endpoints import find, key_of, prices_of
+from prover.utils import ROOT, locked, read_json, write_json
 
 MODELS_FILE = ROOT / "models.json"
 LIMITS = ("turns", "minutes")  # of a session, which a run may set
@@ -102,7 +102,7 @@ def add_model(entry: dict, replace: bool = False) -> None:
 
 
 def test_model(entry: dict) -> None:
-    from hosted import probe  # litellm takes seconds to import
+    from prover.models.hosted import probe  # litellm takes seconds to import
 
     probe(entry)
 
@@ -145,10 +145,10 @@ def session(choice: dict, prompt: str, folder: Path, usd: float, tools: dict | N
     tools, given = None if tools is None else {"folder": folder} | tools, files_of(folder)
     try:
         if choice["provider"] in ("claude", "codex"):
-            client = importlib.import_module(choice["provider"])  # its SDK, imported only when used
+            client = importlib.import_module(f"prover.models.{choice['provider']}")  # its SDK, imported only when used
             text, cost, limit = getattr(client, f"{choice['provider']}_session")(choice, prompt, folder, usd, tools)
         else:
-            from hosted import hosted_session  # litellm takes seconds to import
+            from prover.models.hosted import hosted_session  # litellm takes seconds to import
 
             entry = entry_of(choice["model"])
             text, cost, limit = hosted_session(entry | {k: choice.get(k) for k in LIMITS}, prompt, folder, usd, tools)

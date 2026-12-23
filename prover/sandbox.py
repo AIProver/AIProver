@@ -16,7 +16,8 @@ import time
 from pathlib import Path
 
 import psutil
-from utils import ROOT, process_tree, run_group, tail
+
+from prover.utils import ROOT, process_tree, run_group, tail
 
 OUTPUT_LIMIT = 20000  # characters of output kept, from the end
 SYSTEM_FOLDERS = ["/usr", "/bin", "/lib", "/lib64", "/sbin", "/etc/ld.so.cache"]  # symlinks to /usr on most systems
