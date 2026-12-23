@@ -8,10 +8,10 @@ The following diagram shows what the folder holds and what uses it.
 flowchart LR
     P[lean-toolchain, lakefile.toml,<br/>lake-manifest.json] -->|setup downloads| LK[.lake/<br/>compiled Mathlib and indexes]
     P -->|installation of a further release| RE[releases/&lt;release&gt;/<br/>a project of the same form]
-    LK & RE --> L[prover/lean.py<br/>checks in the sandbox]
-    LK & RE --> S[prover/search.py<br/>search_mathlib]
+    LK & RE --> L[prover/lean/lean.py<br/>checks in the sandbox]
+    LK & RE --> S[prover/tools/search.py<br/>search_mathlib]
 ```
 
 The remaining contents are not tracked. `.lake/` holds the compiled Mathlib, which `./setup` downloads and never builds, and the search indexes. `releases/<release>/` holds one project of the same form for every further release, installed from Setup or by `./setup --lean <release>`.
 
-The files of a run are never written here; `prover/lean.py` compiles them in the sandbox against this project. A change of the pinned release requires a run of the tests and, for the search by meaning, an index of that release in `prover/embed.py`.
+The files of a run are never written here; `prover/lean/lean.py` compiles them in the sandbox against this project. A change of the pinned release requires a run of the tests and, for the search by meaning, an index of that release in `prover/tools/embed.py`.

@@ -11,8 +11,9 @@ from unittest import mock
 
 from fastapi.testclient import TestClient
 
+from prover import utils
 from prover.lean import lean
-from prover.server import server
+from prover.server import app, lifecycle, runs
 from prover.stages import run
 
 RUN_ID = "20260101_000000_000001"
@@ -31,16 +32,16 @@ class ServerTest(unittest.TestCase):
         self.runs = Path(tmp.name) / "runs"
         self.runs.mkdir()
         self.live = {}
-        self.popen = self.patch("prover.server.server.subprocess.Popen")
-        self.patch("prover.server.server.RUNS", self.runs)
-        self.patch("prover.server.server.live_runs", side_effect=lambda: self.live)
-        self.kill_tree = self.patch("prover.server.server.kill_tree")
-        self.patch("prover.server.server.models.validate", side_effect=lambda choice: choice)
-        self.account = self.patch("prover.server.server.accounts.account", return_value="someone")
-        self.add = self.patch("prover.server.server.library.add")
-        self.patch("prover.server.server.library.names", return_value=NAMES)
-        self.patch("prover.server.server.lean.installed", return_value=[lean.PINNED, "v4.28.0"])
-        self.client = TestClient(server.app, base_url="http://127.0.0.1")
+        self.popen = self.patch("prover.server.lifecycle.subprocess.Popen")
+        self.patch("prover.utils.RUNS", self.runs)
+        self.patch("prover.server.lifecycle.live_runs", side_effect=lambda: self.live)
+        self.kill_tree = self.patch("prover.server.lifecycle.kill_tree")
+        self.patch("prover.server.runs.models.validate", side_effect=lambda choice: choice)
+        self.account = self.patch("prover.server.runs.accounts.account", return_value="someone")
+        self.add = self.patch("prover.server.runs.library.add")
+        self.patch("prover.server.runs.library.names", return_value=NAMES)
+        self.patch("prover.server.runs.lean.installed", return_value=[lean.PINNED, "v4.28.0"])
+        self.client = TestClient(app.app, base_url="http://127.0.0.1")
 
     def patch(self, target, *args, **options):
         patcher = mock.patch(target, *args, **options)
@@ -65,7 +66,7 @@ class ServerTest(unittest.TestCase):
         """Asserts that the run process of `folder` was started."""
         self.popen.assert_called_once()
         args = self.popen.call_args.args[0]
-        self.assertEqual(args, [sys.executable, str(server.SOURCE / "stages" / "run.py"), str(folder)])
+        self.assertEqual(args, [sys.executable, str(utils.SOURCE / "stages" / "run.py"), str(folder)])
 
 
 class RoutesTest(ServerTest):
@@ -88,16 +89,16 @@ class RoutesTest(ServerTest):
         self.assertEqual((response.status_code, response.json()["detail"]), (400, "the file has an error"))
 
     def test_release_install_and_removal(self):
-        self.patch("prover.server.server.releases.overview", return_value={"installed": []})
+        self.patch("prover.server.settings.releases.overview", return_value={"installed": []})
         self.assertEqual(self.client.get("/api/releases/state").json(), {"installed": []})
-        with mock.patch("prover.server.server.releases.start") as start:
+        with mock.patch("prover.server.settings.releases.start") as start:
             self.assertEqual(self.client.post("/api/releases/v4.29.0").status_code, 200)
             start.side_effect = ValueError("the release v4.27.0 is being installed")
             response = self.client.post("/api/releases/v4.29.0")
         self.assertEqual((response.status_code, response.json()["detail"]), (409, "the release v4.27.0 is being installed"))
         self.live = {str(self.make_run(lean="v4.27.0")): PROCESS, str(self.make_run("20260101_000000_000002")): PROCESS}
-        self.patch("prover.server.server.library.release_of", side_effect=lambda name: {"Sets": "v4.26.0"}.get(name, lean.PINNED))
-        with mock.patch("prover.server.server.releases.remove") as remove:
+        self.patch("prover.server.settings.library.release_of", side_effect=lambda name: {"Sets": "v4.26.0"}.get(name, lean.PINNED))
+        with mock.patch("prover.server.settings.releases.remove") as remove:
             self.assertEqual(self.client.delete("/api/releases/v4.29.0").status_code, 200)
             remove.assert_called_once_with("v4.29.0", {"v4.27.0", lean.PINNED}, {"v4.26.0", lean.PINNED})
             remove.side_effect = ValueError("the pinned release cannot be removed")
@@ -136,7 +137,7 @@ class SubmitTest(ServerTest):
         self.account.return_value = None
         refusal = self.submit()
         self.assertEqual((refusal.status_code, "sign in to Claude" in refusal.json()["detail"]), (401, True))
-        self.patch("prover.server.server.models.validate", side_effect=ValueError("unknown model"))
+        self.patch("prover.server.runs.models.validate", side_effect=ValueError("unknown model"))
         self.assertEqual(self.submit().json()["detail"], "unknown model")
         self.assertEqual(list(self.runs.iterdir()), [])
         self.popen.assert_not_called()
@@ -150,14 +151,14 @@ class SubmitTest(ServerTest):
                                             "\u4e2d" * 30 + ".txt"])  # 90 bytes of characters of 3 bytes
         self.assertEqual((context / "notes.txt").read_text(), "notes")
         self.assertEqual((context / "big.bin").stat().st_size, 3 * 2**20)
-        with mock.patch.object(server, "CONTEXT_BYTES", 2**20):
+        with mock.patch.object(runs, "CONTEXT_BYTES", 2**20):
             self.assertEqual(self.submit(files=files).status_code, 413)
             response = self.client.post("/api/runs", content=b"x", headers={"content-length": str(3 * 2**20)})
             self.assertEqual(response.status_code, 413)
-        self.live.update({str(n): PROCESS for n in range(server.MAX_RUNS)})
+        self.live.update({str(n): PROCESS for n in range(lifecycle.MAX_RUNS)})
         self.assertEqual(self.submit().status_code, 429)  # and leaves no folder
         self.assertEqual(len(list(self.runs.iterdir())), 1)
-        self.assertEqual(list(server.UPLOADS.iterdir()), [])
+        self.assertEqual(list(runs.UPLOADS.iterdir()), [])
 
     def test_rerun_starts_a_new_run_with_the_settings_and_files(self):
         folder = self.make_run(status="proved", steps=[("1-1-agent", 1)], context=["notes.txt"], library="Sets",
@@ -181,14 +182,14 @@ class RunRoutesTest(ServerTest):
         state = self.client.get(f"/api/runs/{RUN_ID}").json()
         self.assertIn("process ended without finishing", state["interruption"])
         self.assertEqual(state["lean"], lean.PINNED)  # a run that recorded no release
-        server.log(folder, "run started", versions={"lean": "leanprover/lean4:v4.30.0"})
-        server.log(folder, "run ended by signal", signal="SIGTERM")
+        utils.log(folder, "run started", versions={"lean": "leanprover/lean4:v4.30.0"})
+        utils.log(folder, "run ended by signal", signal="SIGTERM")
         state = self.client.get(f"/api/runs/{RUN_ID}").json()
         self.assertIn("signal SIGTERM", state["interruption"])
         self.assertEqual(state["lean"], "v4.30.0")
         self.client.post(f"/api/runs/{RUN_ID}/stop")
         self.assertEqual(self.client.get(f"/api/runs/{RUN_ID}").json()["interruption"], "stopped from the page")
-        server.log(folder, "run started")  # a resumed run starts its record anew
+        utils.log(folder, "run started")  # a resumed run starts its record anew
         self.assertIn("without finishing", self.client.get(f"/api/runs/{RUN_ID}").json()["interruption"])
         steps = self.saved(folder)["steps"]
         for text in ('{"cut short', "{}", "[]", "null", json.dumps(self.saved(folder) | {"usd": float("inf")}),
@@ -240,7 +241,7 @@ class RunRoutesTest(ServerTest):
         self.assertEqual(self.client.post(f"/api/runs/{RUN_ID}/resume").status_code, 409)
         self.assertEqual(self.client.delete(f"/api/runs/{RUN_ID}").status_code, 409)
         self.client.post(f"/api/runs/{RUN_ID}/stop")
-        self.kill_tree.assert_called_once_with(PROCESS.pid, server.TERMINATE_SECONDS)
+        self.kill_tree.assert_called_once_with(PROCESS.pid, lifecycle.TERMINATE_SECONDS)
         self.live.clear()
         self.assertEqual(self.client.delete(f"/api/runs/{RUN_ID}").status_code, 200)
         self.assertEqual(list(self.runs.iterdir()), [])
@@ -279,7 +280,7 @@ class RunRoutesTest(ServerTest):
                 self.assertEqual((saved["mode"], saved["status"], saved["error"]), ("formalize", "running", ""))
                 self.launched(folder)
                 self.assertEqual(self.client.post(f"/api/runs/{RUN_ID}/rerun").json()["mode"], "prove")  # as submitted
-        self.kill_tree.assert_called_once_with(PROCESS.pid, server.TERMINATE_SECONDS)
+        self.kill_tree.assert_called_once_with(PROCESS.pid, lifecycle.TERMINATE_SECONDS)
 
     def test_skip_is_refused_when_decided_or_past_argument(self):
         cases = [{"status": "proved"}, {"status": "refuted"}, {"status": "open", "steps": [("3-1-sketch", 3)]}]

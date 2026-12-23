@@ -18,7 +18,7 @@ from pathlib import Path
 import uvicorn
 import webview
 
-from prover.server import server
+from prover.server import app
 from prover.utils import RUNS
 
 LOCK, ADDRESS = RUNS / ".app.lock", RUNS / ".app.json"
@@ -29,7 +29,7 @@ def serve() -> tuple[uvicorn.Server, threading.Thread, int]:
     """Start the server in a thread on a free loopback port; return it, its thread, and its port once it answers."""
     listener = socket.socket()
     listener.bind(("127.0.0.1", 0))
-    instance = uvicorn.Server(uvicorn.Config(server.app))
+    instance = uvicorn.Server(uvicorn.Config(app.app))
     thread = threading.Thread(target=instance.run, kwargs={"sockets": [listener]}, daemon=True)
     thread.start()
     while not instance.started:
@@ -90,7 +90,7 @@ def open_window() -> None:
         window.restore()
         window.show()
 
-    server.app.add_api_route("/api/window", raise_window, methods=["POST"])
+    app.app.add_api_route("/api/window", raise_window, methods=["POST"])
     ADDRESS.write_text(json.dumps({"pid": os.getpid(), "port": port}))
     webview.settings["ALLOW_DOWNLOADS"] = True  # links that open a new window go to the browser by default
     try:

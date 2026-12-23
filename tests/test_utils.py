@@ -1,5 +1,6 @@
 """Tests of the processes in utils.py and of the memory limits in sandbox.py: nothing may outlive its owner."""
 
+import contextlib
 import os
 import signal
 import subprocess
@@ -13,7 +14,7 @@ from unittest.mock import patch
 import psutil
 
 from prover import sandbox, utils
-from prover.server import server
+from prover.server import lifecycle
 
 # A program that starts another one in a group of its own, writes its id to a file, and waits.
 NESTED = ("import subprocess, sys, time\n"
@@ -24,10 +25,11 @@ NESTED = ("import subprocess, sys, time\n"
 
 def gone(pid: int, seconds: float = 5) -> bool:
     deadline = time.monotonic() + seconds
-    while psutil.pid_exists(pid) and psutil.Process(pid).status() != psutil.STATUS_ZOMBIE:
-        if time.monotonic() > deadline:
-            return False
-        time.sleep(0.05)
+    with contextlib.suppress(psutil.NoSuchProcess):
+        while psutil.Process(pid).status() != psutil.STATUS_ZOMBIE:
+            if time.monotonic() > deadline:
+                return False
+            time.sleep(0.05)
     return True
 
 
@@ -79,20 +81,22 @@ class Processes(unittest.TestCase):
             self.assertTrue(gone(child))
 
     def test_finished_run_is_no_zombie_and_leftover_session_is_ended(self):
+        run = self.folder / "run"  # the folder of the runs is that of this test, whose sweep then ends no other program
+        run.mkdir()
         finished = self.folder / "finished.py"
         finished.write_text("")
         before = set(psutil.Process().children())
-        with patch.object(server, "RUN_PY", str(finished)):
-            server.launch(self.folder)
+        with patch.object(lifecycle, "RUN_PY", str(finished)):
+            lifecycle.launch(run)
         time.sleep(0.5)
         self.assertEqual(set(psutil.Process().children()) - before, set())
-        session = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)", str(server.TOOLS)], cwd=self.folder)
+        session = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)", str(lifecycle.TOOLS)], cwd=run)
         self.addCleanup(session.kill)
-        with patch.object(server, "RUNS", self.folder.parent), patch.object(server, "live_runs", return_value={str(self.folder): None}):
-            server.end_leftovers()
+        with patch.object(utils, "RUNS", self.folder), patch.object(lifecycle, "live_runs", return_value={str(run): None}):
+            lifecycle.end_leftovers()
             self.assertIsNone(session.poll())
-            server.live_runs.return_value = {}
-            server.end_leftovers()
+            lifecycle.live_runs.return_value = {}
+            lifecycle.end_leftovers()
         self.assertIsNotNone(session.wait(5))
 
 

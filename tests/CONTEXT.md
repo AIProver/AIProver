@@ -1,6 +1,6 @@
 # tests
 
-Each file `test_<module>.py` tests the module of that name in `prover/`. In addition, `test_models.py` covers `claude.py`, `codex.py`, `hosted.py`, and `accounts.py`, `test_run.py` covers `argue.py` and `formalize.py`, and `test_utils.py` covers the memory limits of `sandbox.py`. All tests run by the following command.
+Each file `test_<module>.py` tests the module of that name in `prover/`. In addition, `test_server.py` covers the routes and `lifecycle.py`, `test_models.py` covers `claude.py`, `codex.py`, `hosted.py`, and `accounts.py`, `test_run.py` covers `argue.py` and `formalize.py`, and `test_utils.py` covers the memory limits of `sandbox.py`. All tests run by the following command.
 
 ```bash
 .venv/bin/python -m unittest discover -s tests -t .

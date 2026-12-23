@@ -17,14 +17,14 @@ from pathlib import Path
 
 import litellm
 
+from prover.models.clients import Progress, SessionError, files_of, seconds_of
+from prover.models.endpoints import is_local, key_of, prices_of
+from prover.tools.tools import Tools
+
 litellm.telemetry = False
 litellm.suppress_debug_info = True
 logging.getLogger("LiteLLM").setLevel(logging.ERROR)
 warnings.filterwarnings("ignore", module="pydantic")  # LiteLLM's own objects warn whenever they are written
-
-from prover.models.clients import Progress, SessionError, files_of, seconds_of
-from prover.models.endpoints import is_local, key_of, prices_of
-from prover.tools.tools import Tools
 
 TURNS = 200  # replies of a session, unless its run sets another limit
 NEAR = 0.8  # of a limit, from which on the model is told to finish
@@ -140,71 +140,97 @@ def fault(answer, tools: bool) -> str:
     return ""
 
 
+class Session:
+    """A session in progress: its messages, what it has used of its limits, and the limit that ended it."""
+
+    def __init__(self, entry: dict, prompt: str, folder: Path, usd: float, functions: dict, events):
+        self.entry, self.folder, self.usd, self.functions, self.events = entry, folder, usd, functions, events
+        self.schemas = [schema(f) for f in functions.values()]
+        self.context = entry.get("context") or (LOCAL_CONTEXT if is_local(entry.get("api_base", "")) else CONTEXT)
+        self.turns, self.seconds, self.started = entry.get("turns") or TURNS, seconds_of(entry), time.monotonic()
+        self.progress, self.given = Progress(folder), files_of(folder)
+        self.messages, self.cost, self.text, self.limit = [], 0.0, "", ""
+        self.broken, self.told = 0, False  # unusable replies or calls in a row; whether a notice was given
+        self.add({"role": "user", "content": prompt})
+
+    def add(self, message: dict) -> None:
+        self.messages.append(message)
+        self.events.write(json.dumps(message, default=str) + "\n")
+
+    def ask(self):
+        """The next reply, or None if the context was cut instead or the time of the session is over."""
+        left = self.seconds - (time.monotonic() - self.started)
+        try:
+            answer = reply(self.entry, self.messages, self.schemas, self.progress.add, timeout=max(1, min(REPLY_SECONDS, left)))
+            self.cost += cost_of(self.entry, answer)
+        except litellm.ContextWindowExceededError as error:
+            if not shorten(self.messages):
+                raise SessionError(f"the context of the model is too small: {error}", self.cost) from error
+            return None
+        except Exception as error:
+            if isinstance(error, (litellm.Timeout, TimeoutError)) and left < REPLY_SECONDS:  # the session set this limit
+                self.limit = "time"
+                return None
+            raise SessionError(str(error), self.cost) from error
+        message = answer.choices[0].message
+        self.text = THOUGHTS.sub("", message.content or "").strip() or self.text
+        self.progress.end()
+        self.events.write(json.dumps(message.model_dump(), default=str) + "\n")
+        self.messages.append(message)
+        return answer
+
+    def notice(self, turn: int, used: float) -> str:
+        """What the model is told near a limit, of which it has used the share `used`: once, and before its last reply."""
+        notice = LAST if turn == self.turns - 1 else NOTICE if used >= NEAR and not self.told else ""
+        self.told = self.told or bool(notice)
+        return notice
+
+    def respond(self, answer, problem: str, notice: str) -> str:
+        """Explain the `problem` of a reply, or carry out its tool calls; returns the last problem or result."""
+        message = answer.choices[0].message
+        if problem:
+            self.broken += 1
+            message.content = message.content or "(cut off)"  # some servers refuse an empty message
+            remedy = UNREAD if problem == AS_TEXT else CUT_TEXT + (IN_PARTS if self.functions else "")
+            self.add({"role": "user", "content": remedy + notice})
+        for call in message.tool_calls or []:
+            result, usable = call_tool(self.functions, call)
+            problem = result
+            if answer.choices[0].finish_reason == "length" and result == NOT_JSON:
+                problem, result = CUT_OFF, CUT_CALL
+            self.broken = 0 if usable else self.broken + 1
+            self.add({"role": "tool", "tool_call_id": call.id,
+                      "content": result + (notice if call is message.tool_calls[-1] else "")})  # fmt: skip
+        return problem
+
+    def step(self, turn: int) -> bool:
+        """One reply and what follows from it; whether the session goes on."""
+        if not (answer := self.ask()):
+            return not self.limit
+        calls = answer.choices[0].message.tool_calls
+        problem = "" if calls else fault(answer, bool(self.functions))
+        if not calls and not problem:
+            return False
+        used = max(self.cost / self.usd, turn / self.turns, (time.monotonic() - self.started) / self.seconds)
+        problem = self.respond(answer, problem, self.notice(turn, used))
+        if self.broken >= BROKEN_CALLS:
+            if files_of(self.folder) == self.given:  # otherwise what the session wrote before stands
+                raise SessionError(f"the model's last {self.broken} replies or tool calls could not be used: {problem}", self.cost)
+            self.limit = "faults"
+        elif used >= 1:
+            self.limit = "spending" if self.cost >= self.usd else "turns" if turn == self.turns else "time"
+        elif answer.usage.prompt_tokens > FULL * self.context:
+            shorten(self.messages[:-RECENT])
+        return not self.limit
+
+
 def hosted_session(entry: dict, prompt: str, folder: Path, usd: float, tools: dict | None) -> tuple[str, float, str]:
     functions = {f.__name__: f for f in Tools(**tools).functions()} if tools is not None else {}
-    schemas = [schema(f) for f in functions.values()]
-    messages, cost, text, broken, limit, told = [{"role": "user", "content": prompt}], 0.0, "", 0, "", False
-    progress, given = Progress(folder), files_of(folder)
-    context = entry.get("context") or (LOCAL_CONTEXT if is_local(entry.get("api_base", "")) else CONTEXT)
-    turns, seconds, started = entry.get("turns") or TURNS, seconds_of(entry), time.monotonic()
     with open(folder / "events.jsonl", "w", buffering=1) as events:  # line by line, since the page follows it
-
-        def add(message: dict) -> None:
-            messages.append(message)
-            events.write(json.dumps(message, default=str) + "\n")
-
-        events.write(json.dumps(messages[0]) + "\n")
-        for turn in range(1, turns + 1):
-            try:
-                left = seconds - (time.monotonic() - started)
-                answer = reply(entry, messages, schemas, progress.add, timeout=max(1, min(REPLY_SECONDS, left)))
-                cost += cost_of(entry, answer)
-            except litellm.ContextWindowExceededError as error:
-                if not shorten(messages):
-                    raise SessionError(f"the context of the model is too small: {error}", cost) from error
-                continue
-            except Exception as error:
-                if isinstance(error, (litellm.Timeout, TimeoutError)) and left < REPLY_SECONDS:  # the session set this limit
-                    limit = "time"
-                    break
-                raise SessionError(str(error), cost) from error
-            message = answer.choices[0].message
-            text = THOUGHTS.sub("", message.content or "").strip() or text
-            progress.end()
-            events.write(json.dumps(message.model_dump(), default=str) + "\n")
-            messages.append(message)
-            problem = "" if message.tool_calls else fault(answer, bool(functions))
-            if not message.tool_calls and not problem:
-                break
-            used = max(cost / usd, turn / turns, (time.monotonic() - started) / seconds)
-            notice = LAST if turn == turns - 1 else NOTICE if used >= NEAR and not told else ""
-            told = told or bool(notice)
-            if problem:
-                broken += 1
-                message.content = message.content or "(cut off)"  # some servers refuse an empty message
-                remedy = UNREAD if problem == AS_TEXT else CUT_TEXT + (IN_PARTS if functions else "")
-                add({"role": "user", "content": remedy + notice})
-            for call in message.tool_calls or []:
-                result, usable = call_tool(functions, call)
-                problem = result
-                if answer.choices[0].finish_reason == "length" and result == NOT_JSON:
-                    problem, result = CUT_OFF, CUT_CALL
-                broken = 0 if usable else broken + 1
-                add({"role": "tool", "tool_call_id": call.id,
-                     "content": result + (notice if call is message.tool_calls[-1] else "")})  # fmt: skip
-            if broken >= BROKEN_CALLS:
-                if files_of(folder) != given:  # what the session wrote before stands
-                    limit = "faults"
-                    break
-                raise SessionError(f"the model's last {broken} replies or tool calls could not be used: {problem}", cost)
-            if used >= 1:
-                limit = "spending" if cost >= usd else "turns" if turn == turns else "time"
-                break
-            if answer.usage.prompt_tokens > FULL * context:
-                shorten(messages[:-RECENT])
-        else:  # the last turns only cut the context
-            limit = "turns"
-    return text, cost, limit
+        session = Session(entry, prompt, folder, usd, functions, events)
+        if all(session.step(turn) for turn in range(1, session.turns + 1)):
+            session.limit = "turns"  # the last turns only cut the context
+    return session.text, session.cost, session.limit
 
 
 def probe(entry: dict) -> None:

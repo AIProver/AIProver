@@ -8,7 +8,7 @@ import unittest
 import psutil
 from fastapi.testclient import TestClient
 
-from prover.server import processes, server
+from prover.server import app, lifecycle, processes
 
 TREE = ["sh", "-c", "sleep 60 & sleep 60; wait"]
 
@@ -17,11 +17,11 @@ class ProcessesTest(unittest.TestCase):
     def setUp(self):
         self.tree = subprocess.Popen(TREE)
         self.addCleanup(self.tree.wait)
-        self.addCleanup(server.kill_tree, self.tree.pid)
+        self.addCleanup(lifecycle.kill_tree, self.tree.pid)
         deadline = time.monotonic() + 5
         while len(psutil.Process(self.tree.pid).children()) < 2 and time.monotonic() < deadline:
             time.sleep(0.01)  # until the shell has started both sleeps
-        self.client = TestClient(server.app, base_url="http://127.0.0.1")  # without `with`, so no sweep starts
+        self.client = TestClient(app.app, base_url="http://127.0.0.1")  # without `with`, so no sweep starts
 
     def rows(self):
         group = processes.snapshot()["groups"][0]
