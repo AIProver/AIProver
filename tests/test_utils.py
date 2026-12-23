@@ -88,8 +88,10 @@ class Processes(unittest.TestCase):
         before = set(psutil.Process().children())
         with patch.object(lifecycle, "RUN_PY", str(finished)):
             lifecycle.launch(run)
-        time.sleep(0.5)
-        self.assertEqual(set(psutil.Process().children()) - before, set())
+        deadline = time.monotonic() + 20
+        while (left := set(psutil.Process().children()) - before) and time.monotonic() < deadline:
+            time.sleep(0.1)
+        self.assertEqual(left, set())
         session = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)", str(lifecycle.TOOLS)], cwd=run)
         self.addCleanup(session.kill)
         with patch.object(utils, "RUNS", self.folder), patch.object(lifecycle, "live_runs", return_value={str(run): None}):

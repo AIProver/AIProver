@@ -32,7 +32,8 @@ class ProcessesTest(unittest.TestCase):
         rows = self.rows()
         shell = rows[self.tree.pid]
         sleeps = [rows[child.pid] for child in psutil.Process(self.tree.pid).children()]
-        self.assertEqual((shell["label"], {row["label"] for row in sleeps}), ("sh", {"sleep"}))
+        self.assertIn(shell["label"], ("sh", "bash"))  # macOS runs bash under the name sh
+        self.assertEqual({row["label"] for row in sleeps}, {"sleep"})
         self.assertTrue(all(row["depth"] == shell["depth"] + 1 and row["memory"] > 0 for row in sleeps))
         self.assertLess(rows[os.getpid()]["memory"], psutil.Process().memory_info().rss)
         self.assertEqual(processes.label("python3", ["python3", "-u", "/x/run.py", "/r/1"]), "python3 run.py")
