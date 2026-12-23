@@ -45,3 +45,7 @@ A checkout is prepared by `./setup` and served to a browser by `./serve` at http
 | [`lean/`](lean/CONTEXT.md) | The Lean project, which pins Lean and Mathlib |
 | [`app/`](app/CONTEXT.md) | The launcher of the application |
 | [`tests/`](tests/CONTEXT.md) | The tests |
+
+## License
+
+AIProver is available under the [Apache License 2.0](LICENSE). The fonts in `web/fonts/` keep their own SIL Open Font License.
