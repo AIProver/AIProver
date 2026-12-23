@@ -143,7 +143,7 @@ class ToolsTest(unittest.TestCase):
         self.assertNotIn("induction: a2", text)
         self.assertTrue(text.endswith("Alerts for you:\n[negative on induction] the step fails (a2)\n"
                                       "[positive] a counterexample (a3)"))
-        list_files = lambda: dict((f.__name__, f) for f in two.functions())["list_files"]()
+        list_files = lambda: {f.__name__: f for f in two.functions()}["list_files"]()
         self.assertIn("[alert from a3: a counterexample", list_files())
         self.assertNotIn("[alert", list_files())  # shown once
         self.assertIn("[plan on induction] induct on n", one.read_findings(everything=True))

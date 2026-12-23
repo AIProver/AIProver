@@ -43,3 +43,23 @@ torch = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
 name = "pytorch-cpu"
 url = "https://download.pytorch.org/whl/cpu"
 explicit = true
+
+[tool.ruff]
+line-length = 130
+
+[tool.ruff.lint]
+select = ["F", "E", "W", "I", "B", "UP", "C4", "C901", "RUF100"]
+ignore = [
+    "E501",  # a table of cases or a long message may exceed the line
+    "E731",  # a short local function may be a lambda
+    "B905",  # sequences of equal length by construction
+]
+
+[tool.ruff.lint.flake8-bugbear]
+extend-immutable-calls = ["fastapi.Body", "fastapi.File", "fastapi.Form"]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 15
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["C901"]

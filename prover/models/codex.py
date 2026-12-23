@@ -62,7 +62,7 @@ def codex_session(choice: dict, prompt: str, folder: Path, usd: float, tools: di
             thread = codex.thread_start(approval_mode=ApprovalMode.deny_all, sandbox=Sandbox.read_only, cwd=str(folder),
                                         ephemeral=True, model=choice["model"], config=settings)  # fmt: skip
             turn = thread.turn(prompt)
-            
+
             def stop(limit: str) -> None:
                 limits.append(limit)
                 turn.interrupt()

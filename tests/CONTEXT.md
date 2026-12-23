@@ -17,3 +17,5 @@ flowchart LR
 ```
 
 No test calls a model, spends money, or writes to the real runs and libraries; sessions and the network are replaced. In contrast, several tests start the real Lean and the real sandbox, and therefore need the installation of `./setup` and a few gigabytes of free memory.
+
+The workflow `.github/workflows/tests.yml` runs the lint rules of `pyproject.toml` and the tests that need neither the sandbox nor a desktop on every push, on Linux and macOS; the tests that need Lean skip themselves there. Once a week and on request, it also installs the program by `./setup` on Linux, which ends with all tests. The command `uvx ruff check .` applies the lint rules locally.

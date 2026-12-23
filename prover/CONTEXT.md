@@ -25,7 +25,7 @@ flowchart TD
 | `utils.py` | Locations, files, locks, prompts, verdict lines, and process groups |
 | `ProverCompute/` | The Julia package behind three of the computation tools |
 
-Imports follow the arrows of the diagram and never point upward, and every import names the full path, as in `from prover.lean import library`. `utils.py` imports no other module of the package, and `sandbox.py` depends only on it.
+A folder imports only from those below it in the diagram, and every import names the full path, as in `from prover.lean import library`. `utils.py` imports no other module of the package, and `sandbox.py` depends only on it.
 
 ## Settings
 

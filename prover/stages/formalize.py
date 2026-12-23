@@ -198,7 +198,7 @@ class Stage:
         for round_ in range(ESCALATIONS + 1):
             lemmas, tasks, solution = self.parse(sketch)
             with ThreadPoolExecutor(PARALLEL) as pool:
-                results = list(pool.map(lambda name: self.proved(name, lemmas[name], tasks[name]), lemmas))
+                results = list(pool.map(self.proved, lemmas, lemmas.values(), [tasks[name] for name in lemmas]))
             failed = [name for name, proved in zip(lemmas, results) if not proved]
             if not failed:
                 proofs = (gates.before_sorry(b) + self.proofs[b][1].rstrip() + "\n\n" for b in lemmas.values())
