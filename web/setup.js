@@ -19,12 +19,17 @@ async function api(path, options = {}) {
   }
   return response.json();
 }
+// The choices of the new-run form, kept in the browser.
+const remembered = () => JSON.parse(localStorage.getItem("aiprover-form") || "{}");
 // Runs `work` with its button disabled and showing `label`, and shows a failure in `error`.
 async function busy(button, error, label, work) {
   const text = button.textContent;
   [button.disabled, button.textContent, error.textContent] = [true, label, ""];
   try { await work(); } catch (failure) { error.textContent = failure.message; }
-  finally { [button.disabled, button.textContent] = [false, text]; }
+  finally {
+    button.disabled = false;
+    if (button.textContent === label) button.textContent = text;  // unless the work gave it another
+  }
 }
 
 document.querySelector(".mast-tools").insertAdjacentHTML("beforeend",
@@ -39,15 +44,29 @@ document.body.insertAdjacentHTML("beforeend", `<dialog id="setup-box" aria-label
         <span>Claude: <span id="account-claude"></span> <button type="button" class="plain" data-sign-in="claude">Sign in</button></span>
         <span>Codex: <span id="account-codex"></span> <button type="button" class="plain" data-sign-in="codex">Sign in</button></span>
       </p>
+      <ul id="model-list" class="chips"></ul>
+      <p class="small" id="model-status" role="status"></p>
       <details class="library" id="model-add">
         <summary>Add a model</summary>
         <form id="model-form">
-          <label for="model-name">Name</label><input id="model-name" required>
-          <label for="model-id">LiteLLM model</label><input id="model-id" placeholder="openai/my-model" required>
-          <label for="model-base">Endpoint <small>(optional)</small></label><input id="model-base" placeholder="http://localhost:9000/v1">
-          <label for="model-key">API key <small>(optional)</small></label><input id="model-key" type="password" autocomplete="off">
-          <p class="help">The key is kept in models.json on the server. The model must support tool calls.</p>
-          <div class="row gap"><button type="submit" class="plain" id="model-button">Add</button>
+          <label for="model-place">Where does the model run?</label><select id="model-place"></select>
+          <div id="model-server">
+            <label for="model-base">Address of the server</label>
+            <div class="row"><input id="model-base" placeholder="localhost:8000"><button type="button" class="plain" id="model-find">Find models</button></div>
+          </div>
+          <label for="model-key">API key <small id="model-key-hint"></small></label><input id="model-key" type="password" autocomplete="off">
+          <label for="model-id">Model</label><select id="model-choice" class="hidden" aria-label="Model"></select><input id="model-id" placeholder="provider/model">
+          <label for="model-name">Name <small>(optional)</small></label><input id="model-name">
+          <details><summary class="small">Prices and token limits</summary>
+            <p class="help">US dollars per million tokens. A model on this computer or its network costs nothing unless a price is given; an online model needs prices if none are known for it.</p>
+            <div class="row"><input id="model-input-price" type="number" min="0" step="any" placeholder="Input" aria-label="Price of input tokens">
+              <input id="model-output-price" type="number" min="0" step="any" placeholder="Output" aria-label="Price of output tokens"></div>
+            <label for="model-max">Most tokens in one reply <small>(optional)</small></label><input id="model-max" type="number" min="1" step="1">
+            <label for="model-context">Tokens in the context <small>(optional; the size that the server tells comes first)</small></label><input id="model-context" type="number" min="1" step="1">
+          </details>
+          <p class="help">The test sends two requests and checks that the model calls a tool and reads a long message. The key is kept in models.json on this computer.</p>
+          <div class="row gap"><button type="submit" class="plain" id="model-button">Test and add</button>
+            <button type="button" class="plain hidden" id="model-cancel">Cancel</button>
             <span id="model-error" class="error" role="alert"></span></div>
         </form>
       </details>
@@ -78,7 +97,7 @@ const changed = (part, value) => document.dispatchEvent(new CustomEvent("setup",
 const failed = error => { $("setup-error").textContent = error.message; };
 // The accounts and the releases are read once, when a page needs them or the box first opens.
 let loaded = null;
-const loadSetup = () => loaded ??= Promise.all([loadAccounts(), loadReleases()])
+const loadSetup = () => loaded ??= Promise.all([loadAccounts(), loadAdded(), loadReleases()])
   .catch(error => { loaded = null; failed(error); });
 function openSetup(reason = "") {
   $("setup-error").textContent = reason;
@@ -86,16 +105,106 @@ function openSetup(reason = "") {
   if (!$("setup-box").open) $("setup-box").showModal();
 }
 
-// The server checks a model of another provider with one reply before it stores it.
+// Where a model runs, with the usual address of each server; without one, the model is a provider's by its LiteLLM name.
+const PLACES = {"Ollama on this computer": "localhost:11434", "LM Studio on this computer": "localhost:1234",
+  "vLLM on this computer": "localhost:8000", "Another server, by its address": "", "Online service, by its LiteLLM name": null};
+$("model-place").replaceChildren(...Object.keys(PLACES).map(name => new Option(name, name)));
+const hasServer = () => PLACES[$("model-place").value] !== null;
+const NUMBERS = [["model-input-price", "input_price"], ["model-output-price", "output_price"], ["model-max", "max_tokens"],
+  ["model-context", "context"]];
+let added = [], edited = "";  // the models added, and the name of the one that the form changes
+function choosePlace() {
+  $("model-base").value = PLACES[$("model-place").value] ?? "";
+  $("model-server").classList.toggle("hidden", !hasServer());
+  offerFound([]);
+}
+// The models found at the address replace the field for a name.
+function offerFound(names) {
+  $("model-choice").replaceChildren(...names.map(name => new Option(name, name)));
+  const written = $("model-id").value.trim();  // stays selected, and several others require a choice
+  $("model-choice").value = names.length === 1 ? names[0] : names.includes(written) ? written : "";
+  $("model-choice").classList.toggle("hidden", !names.length);
+  $("model-id").classList.toggle("hidden", !!names.length);
+  $("model-id").placeholder = hasServer() ? "the name that the server gives the model" : "provider/model";
+}
+async function findModels() {
+  const found = await api("/api/models/find", {method: "POST",
+    body: JSON.stringify({api_base: $("model-base").value, api_key: $("model-key").value, name: edited})});
+  $("model-base").value = found.api_base;
+  const names = Object.keys(found.models);
+  offerFound(names);
+  if (!names.length) throw new Error("The server has no model yet.");
+}
+// The form for the model `name`, whose key stays on the server and whose name stays, since runs refer to it; or, without
+// a name, the empty form.
+function editModel(name = "") {
+  const entry = added.find(m => m.model === name)?.entry;
+  edited = name;
+  $("model-form").reset();
+  if (entry) $("model-place").value = Object.keys(PLACES).find(place => PLACES[place] === (entry.api_base ? "" : null));
+  choosePlace();
+  if (entry) {
+    $("model-base").value = entry.api_base || "";
+    $("model-id").value = entry.api_base ? entry.model.replace(/^openai\//, "") : entry.model;
+    $("model-name").value = name;
+    for (const [id, key] of NUMBERS) $(id).value = entry[key] ?? "";
+  }
+  $("model-name").disabled = !!entry;
+  $("model-key-hint").textContent = entry ? "(empty keeps the present one at the same address)" : "(none for a local model)";
+  $("model-add").querySelector("summary").textContent = entry ? `Edit ${name}` : "Add a model";
+  $("model-button").textContent = entry ? "Test and save" : "Test and add";
+  $("model-cancel").classList.toggle("hidden", !entry);
+  $("model-error").textContent = $("model-status").textContent = "";
+  $("model-add").open = !!entry;
+}
 function addModel(event) {
   event.preventDefault();
-  return busy($("model-button"), $("model-error"), "Checking", async () => {
-    const name = $("model-name").value.trim();
-    await api("/api/models", {method: "POST", body: JSON.stringify({name, model: $("model-id").value.trim(),
-      api_base: $("model-base").value.trim(), api_key: $("model-key").value})});
-    $("model-form").reset();
-    $("model-add").open = false;
+  $("model-status").textContent = "";
+  return busy($("model-button"), $("model-error"), "Testing", async () => {
+    if (hasServer() && $("model-choice").classList.contains("hidden") && !$("model-id").value.trim()) {
+      await findModels();
+      if ($("model-choice").options.length > 1) throw new Error("Choose one of the models found, then test it.");
+    }
+    const model = $("model-choice").options.length ? $("model-choice").value : $("model-id").value.trim();
+    const name = $("model-name").value.trim() || model;
+    // LiteLLM calls a server of the OpenAI protocol by this prefix.
+    await api("/api/models", {method: "POST", body: JSON.stringify({name, model: hasServer() ? `openai/${model}` : model,
+      api_base: hasServer() ? $("model-base").value : "", api_key: $("model-key").value,
+      ...Object.fromEntries(NUMBERS.map(([id, key]) => [key, $(id).value === "" ? null : Number($(id).value)])),
+      replace: !!edited})});
+    editModel();
+    $("model-status").textContent = `${name} passed the test and is selected for the next run.`;
+    localStorage.setItem("aiprover-form", JSON.stringify({...remembered(), provider: "litellm", model: name}));
+    await loadAdded();
     changed("models", name);
+  });
+}
+// The models added, each with a test, a form to change it, and its removal. A model of another protocol at an address
+// of its own was listed by hand and is changed there.
+async function loadAdded() {
+  const {litellm, problem} = await api("/api/models");
+  added = litellm;
+  $("model-list").innerHTML = litellm.map(m => `<li title="${esc(`${m.entry.model} ${m.entry.api_base || ""}`)}">${esc(m.label)} `
+    + `<button type="button" data-test="${esc(m.model)}">Test</button>`
+    + (m.entry.api_base && !m.entry.model.startsWith("openai/") ? "" : `<button type="button" data-edit="${esc(m.model)}">Edit</button>`)
+    + `<button type="button" data-remove="${esc(m.model)}" aria-label="Remove ${esc(m.label)}">×</button></li>`).join("");
+  if (problem) failed(new Error(problem));
+}
+function actOnModel(event) {
+  const {test, edit, remove} = event.target.dataset, name = test || remove;
+  if (edit) return editModel(edit);
+  if (!name || remove && !confirm(`Remove the model ${name}?`)) return;
+  const path = `/api/models${test ? "/test" : ""}?name=${encodeURIComponent(name)}`;
+  $("model-status").textContent = "";
+  return busy(event.target, $("setup-error"), test ? "Testing" : "…", async () => {
+    await api(path, {method: test ? "POST" : "DELETE"});
+    if (test) $("model-status").textContent = `${name} passed the test.`;
+    if (remove) {
+      if (edited === name) editModel();
+      await loadAdded();
+      changed("models");
+      $("model-status").textContent = `${name} was removed.`;
+    }
   });
 }
 function addLibrary(event) {
@@ -189,6 +298,12 @@ async function finishSignIn() {
 on("setup-open", "click", () => openSetup());
 on("setup-box", "click", event => { if (event.target === $("setup-box")) $("setup-box").close(); });  // a click beside the box
 on("model-form", "submit", addModel);
+on("model-place", "change", choosePlace);
+on("model-base", "input", () => offerFound([]));
+on("model-find", "click", () => busy($("model-find"), $("model-error"), "Finding", findModels));
+on("model-list", "click", actOnModel);
+on("model-cancel", "click", () => editModel());
+editModel();
 on("library-form", "submit", addLibrary);
 on("release-form", "submit", installRelease);
 on("releases", "click", removeRelease);

@@ -76,7 +76,7 @@ class RoutesTest(ServerTest):
         self.assertEqual(self.client.get("/static/activity.js").status_code, 200)
         self.assertEqual(self.client.get("/api/models", headers={"host": "evil.example"}).status_code, 400)
         for origin, status in (("http://evil.example", 403), ("http://127.0.0.1", 200)):
-            self.assertEqual(self.client.delete("/api/models/x", headers={"origin": origin}).status_code, status)
+            self.assertEqual(self.client.delete("/api/models?name=x/y", headers={"origin": origin}).status_code, status)
 
     def test_libraries_are_listed_checked_and_added(self):
         self.assertEqual(self.client.get("/api/libraries").json(), NAMES)
@@ -118,11 +118,18 @@ class SubmitTest(ServerTest):
                 self.assertEqual({key: self.saved(folder)[key] for key in fields}, fields)
                 self.launched(folder)
 
+    def test_a_lean_statement_stands_for_the_statement(self):
+        state = self.submit(statement="", formal="theorem a : 1 = 1", turns=9).json()
+        self.assertEqual((state["statement"], state["turns"]), ("theorem a : 1 = 1", 9))
+        self.assertTrue(state["formal"].endswith("theorem solution : 1 = 1 := by sorry\n"))
+        again = self.client.post(f"/api/runs/{state['id']}/rerun").json()
+        self.assertEqual([again[k] for k in ("statement", "formal", "turns")], [state[k] for k in ("statement", "formal", "turns")])
+
     def test_invalid_settings_are_refused_without_a_run(self):
         cases = [({"mode": "dance"}, "unknown mode"), ({"library": "Groups"}, "unknown library"),
                  ({"lean": "v4.99.0"}, "not installed"), ({"lean": "../v4.28.0"}, "not installed"),
                  ({"usd": 0}, "greater than 0"), ({"usd": float("inf")}, "usd"), ({"usd": 1e308}, "usd"),
-                 ({"usd": True}, "usd"), ({"title": "t" * 121}, "title"), ({"statement": " \n "}, "statement"), ({"statement": "\u200b\ufeff"}, "empty"), ({"model": {"provider": []}}, "model")]  # fmt: skip
+                 ({"usd": True}, "usd"), ({"turns": 1}, "turns"), ({"formal": "1 = 1"}, "Lean statement"), ({"formal": "theorem a : 1 = 1", "mode": "prove"}, "formalizes"), ({"title": "t" * 121}, "title"), ({"statement": " \n "}, "statement"), ({"statement": "\u200b\ufeff"}, "empty"), ({"model": {"provider": []}}, "model")]  # fmt: skip
         for fields, detail in cases:
             with self.subTest(fields=fields):
                 self.assertIn(detail, self.submit(**fields).text)

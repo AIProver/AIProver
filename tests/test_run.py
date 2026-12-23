@@ -42,7 +42,8 @@ class RunTest(unittest.TestCase):
         self.outcomes, self.failing, self.cost = {"1": "open", "2": "open"}, set(), 1.0
         self.statements, self.verdicts, self.sketches, self.plan = [], [], [], {}
         self.barrier, self.seen, self.broken = None, [], set()
-        self.false, self.escalations, self.checks = [], [], []
+        self.false, self.escalations, self.checks, self.easy = [], [], [], False
+        self.reviews, self.limited = [], set()
         for patch in (mock.patch.object(models, "session", self.session),
                       mock.patch.object(lean, "check", lambda text, **kw: ("BAD" not in text, "error: bad proof")),
                       mock.patch.object(lean, "messages", lambda text, **kw: self.messages(text)),
@@ -53,7 +54,9 @@ class RunTest(unittest.TestCase):
     def messages(self, text):
         """One error for each theorem named in `false`, as random testing gives it."""
         return [{"severity": "error", "pos": {"line": i}, "data": "Found a counter-example!\nn := 7"}
-                for i, line in enumerate(text.split("\n"), 1) for name in self.false if line.startswith(f"theorem {name} ")]
+                for i, line in enumerate(text.split("\n"), 1) for name in self.false if line.startswith(f"theorem {name} ")] \
+            + [{"severity": "error", "pos": {"line": i}, "data": "unsolved"} for i, line in enumerate(text.split("\n"), 1)
+               if re.match(r"theorem probe_(trivial|false)", line) and not self.easy]  # fmt: skip
 
     def verify(self, statement, solution, library=None, negate=False):
         if negate:
@@ -96,15 +99,19 @@ class RunTest(unittest.TestCase):
             action, files = self.escalations.pop(0) if self.escalations else ("none", {})
             for filename, content in files.items():
                 (folder / filename).write_text(content)
-            return f"Action: {action}\n\nThe diagnosis.", self.cost
+            return f"Action: {action}\n\nThe diagnosis.", self.cost, ""
         text = "Verdict: FAITHFUL" if name.startswith(("3-review", "3-judge")) else "agent report"
         if name == "4-informal_check":
             text = self.checks.pop(0)
+        if name.startswith("3-review") and self.reviews:
+            text = self.reviews.pop(0)
         if name.startswith("3-judge") and self.verdicts:
             text = self.verdicts.pop(0)
         if name.endswith("referee"):
             text = referee_report(self.outcomes[name[0]])
-        return text, self.cost
+        if name in self.limited:
+            return "partial", self.cost, "turns"
+        return text, self.cost, ""
 
     def start(self):
         (self.folder / "state.json").write_text(json.dumps(self.state))
@@ -423,6 +430,75 @@ class RunTest(unittest.TestCase):
         self.assertTrue(gates.parse_sketch(SKETCH.replace("theorem b", "theorem a.b'"), DEFINITIONS, HEADER))
         self.assertRaises(ValueError, gates.parse_sketch, SKETCH.replace("theorem b", "theorem a/b"), DEFINITIONS, HEADER)
         self.assertRaises(ValueError, gates.parse_sketch, SKETCH.replace("theorem b", "theorem a.b").replace("theorem a ", "theorem a_b "), DEFINITIONS, HEADER)
+
+    def test_faults_and_refusals_are_not_results(self):
+        self.outcomes["1"] = "undecided"  # no word of a referee
+        state = self.start()
+        self.assertEqual((state["status"], self.calls), ("error", ["1-1-agent_1", "1-1-referee", "1-1-referee"]))
+        self.assertIn("does not state its outcome", state["error"])
+        self.outcomes["1"], self.plan["b"] = "argument", ["bad", "ok"]
+        self.broken = {"3-review_1"}
+        self.resume()
+        step = next(s for s in json.loads((self.folder / "state.json").read_text())["steps"] if s["name"] == "3-lemma_b_1")
+        self.assertEqual((step["status"], step["outcome"], step["error"]), ("done", "rejected", "error: bad proof"))
+        self.assertEqual(self.resume()["status"], "proved")
+        self.assertEqual((self.folder / "log.jsonl").read_text().count('"attempt rejected"'), 1)
+
+    def test_a_given_proof_is_not_an_accepted_argument(self):
+        self.state["mode"], self.sketches = "formalize", ["BAD"] * 3
+        self.assertEqual(self.start()["status"], "unproved")
+
+    def test_a_verdict_is_a_word_or_missing(self):
+        """A doubt of the judge reaches the next attempt, whereas a verdict that is missing twice decides nothing."""
+        self.outcomes["1"] = "argument"
+        self.verdicts = ["no verdict", "Verdict: UNCERTAIN\nDoes N hold 0?", "Verdict: FAITHFUL"]
+        self.assertEqual(self.start()["status"], "proved")
+        self.assertEqual(self.stage3("3-judge"), ["3-judge_1", "3-judge_1", "3-judge_2"])
+        self.assertIn("Does N hold 0?", self.prompts["3-statement_2"])
+        for reviews, status, reason in ((["Verdict: UNCERTAIN"], "flagged", "could not decide"),
+                                        (["Verdict: REVISE"], "flagged", "found a discrepancy"),
+                                        (["?", "?"], "error", "does not state its verdict")):  # fmt: skip
+            self.setUp()
+            self.outcomes["1"], self.reviews = "argument", reviews
+            state = self.start()
+            self.assertEqual((state["status"], (self.folder / "solution.lean").exists()), (status, True))
+            self.assertIn(reason, state["error"])
+        self.assertEqual(self.resume()["status"], "proved")
+        self.assertEqual(self.calls, ["3-review_1"])
+        self.setUp()
+        self.outcomes["1"], self.limited = "argument", {"3-review_1"}
+        state = self.start()
+        self.assertEqual((state["status"], state["steps"][-1]["limit"]), ("flagged", "turns"))
+        self.assertIn("reached its limit without a verdict", state["error"])
+
+    def test_automation_and_a_given_statement(self):
+        self.outcomes["1"], self.easy = "argument", True  # an audited statement that automation proves needs no sketch
+        self.assertEqual(self.start()["status"], "proved")
+        self.assertEqual(self.calls[2:], ["3-statement_1", "3-readback_1", "3-judge_1", "3-review_1"])
+        self.assertIn("aesop", self.verified)
+        self.setUp()
+        self.state["formal"], self.easy = STATEMENT, True
+        state = self.start()  # the fake Lean also derives False from the hypotheses
+        self.assertEqual((state["status"], self.calls, "vacuous" in state["error"]), ("proved", [], True))
+        self.assertEqual(self.verified, (self.folder / "solution.lean").read_text())
+        self.setUp()
+        self.state |= {"formal": STATEMENT, "turns": 7}
+        self.outcomes["1"] = "argument"
+        with mock.patch.object(models, "session", side_effect=self.session) as session:
+            self.assertEqual(self.start()["status"], "proved")
+        self.assertEqual(session.call_args.args[0]["turns"], 7)
+        self.assertIn(STATEMENT, self.prompts["1-1-agent_1"])
+        self.assertEqual(sorted(self.calls[2:]), ["3-lemma_a_1", "3-lemma_b_1", "3-sketch_1"])
+        self.setUp()
+        self.state["formal"], self.false = STATEMENT, ["probe_tested"]
+        self.sketches = [{"refutation.lean": "GOOD"}]
+        self.assertEqual((self.start()["status"], self.calls), ("disproved", ["3-sketch_1"]))
+        self.assertIn("n := 7", self.prompts["3-sketch_1"])
+        self.setUp()
+        self.state["formal"] = STATEMENT.replace("def f", "def BAD")
+        state = self.start()
+        self.assertEqual((state["status"], self.calls), ("error", []))
+        self.assertIn("does not compile", state["error"])
 
     def test_spending_limit_ends_stage_3(self):
         self.outcomes["1"], self.state["usd"] = "argument", 1.5

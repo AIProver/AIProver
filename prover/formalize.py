@@ -2,7 +2,8 @@
 
 The statement is formalized, probed, and audited blind; the proof is sketched as lemmas, which
 separate sessions prove; a lemma that resists is escalated; and the assembled file is verified
-and reviewed. Models write whole files, and only what the gates (gates.py) accept is used.
+and reviewed. A statement that the user gave in Lean is taken as it is, and one that automation
+proves needs no sketch. Models write whole files, and only what the gates (gates.py) accept is used.
 """
 
 import re
@@ -18,7 +19,8 @@ import lean
 ATTEMPTS, AUDITS, PARALLEL = 3, 3, 2
 ESCALATIONS = 4  # rounds of proving the lemmas that end in escalations
 REPAIRS = 2  # sessions of one escalation
-VERDICTS = ("faithful", "revise")
+VERDICTS = ("verdict", ("faithful", "revise", "uncertain"))
+UNFINISHED = "it reached its limit without a verdict"
 FILES = {"prove": "answer.lean", "revise": "sketch.lean", "refute": "refutation.lean", "retry": "report.md"}
 RETRY = "An earlier attempt was rejected or failed: {problem}\n\nIts file was:\n```lean\n{previous}\n```\n"
 
@@ -29,10 +31,6 @@ class Failed(Exception):
 
 class Refuted(Exception):
     """Lean accepts a proof of the negation of the formal statement; the arguments are the proof and its axioms."""
-
-
-def comment_free(text: str) -> str:
-    return re.sub(r"--[^\n]*", "", re.sub(r"/-.*?-/", "", text, flags=re.S))
 
 
 def read(path) -> str:
@@ -48,24 +46,26 @@ def written(folder, name: str, problem) -> tuple[str, str]:
 class Stage:
     def __init__(self, run, argument: str):
         self.run, self.library, self.counts = run, run.library, {}
-        self.source = {"statement": run.state["statement"], "argument": argument or "(none given)",
+        self.source = {"statement": run.source, "argument": argument or "(none given)",
                        "library": run.library_note, "rules": lean.RULES, "release": lean.release_name()}  # fmt: skip
         self.proofs = {}  # the task and proof of every proved lemma, by the text of the lemma
         self.trouble = {}  # the last problem and file of every failed lemma, by the text of the lemma
+        self.automatic = ""  # the file with a proof by automation, if there is one
         self.retried = set()  # the lemmas that an escalation sent back unchanged
 
-    def say(self, base: str, label: str, template: str, files: dict | None = None, tools: bool = True, **fields):
+    def say(self, base: str, label: str, template: str, files: dict | None = None, tools: bool = True,
+            verdict=None, **fields):
         """The folder and report of a step named base_<n>, with a fresh n each time; the spending limit
         is checked before it starts."""
         n = self.counts[base] = self.counts.get(base, 0) + 1
         name, total = f"{base}_{n}", self.run.state["usd"]
         left = total - self.run.spent(3)
-        if left <= 0 and self.run.finished(name) is None:
+        if left < 0.01 and self.run.finished(name) is None:
             raise Failed("spending limit")
         options = {"library": self.library} if tools or self.library else None
         if tools:
             options["reads"] = [self.run.folder / "context"]
-        report = self.run.ask(name, label.format(n=n), prompt(template, **self.source | fields), min(total / 3, left), options, files)
+        report = self.run.ask(name, label.format(n=n), prompt(template, **self.source | fields), min(total / 3, left), options, files, verdict)
         return self.run.folder / name, report
 
     def attempt(self, base: str, label: str, template: str, gate, tries=ATTEMPTS, problem="", previous="", **fields):
@@ -77,18 +77,20 @@ class Stage:
             previous, problem = gate(folder, report)
             if not problem:
                 break
-            self.run.log("attempt rejected", step=folder.name, problem=problem[-4000:])
+            self.run.reject(folder.name, problem[-4000:])
         return previous, problem
 
     def audit(self, statement: str) -> str:
         """The issues found by testing, a blind read-back, and a judge; empty if the statement is faithful."""
-        example, evidence = gates.evidence(statement, self.library)
+        example, evidence, self.automatic = gates.evidence(statement, self.library)
         if example:
             return f"The formal statement is false, so it is not the source's or the source is false. {example}"
-        _, reading = self.say("3-readback", "Blind read-back", "readback", tools=False, lean=comment_free(statement))
-        _, verdict = self.say("3-judge", "Faithfulness judgement", "judge", tools=False, lean=statement,
-                              reading=reading, evidence=evidence)  # fmt: skip
-        return "" if answer(verdict, "verdict", VERDICTS) == "faithful" else verdict
+        _, reading = self.say("3-readback", "Blind read-back", "readback", tools=False, lean=gates.comment_free(statement))
+        _, report = self.say("3-judge", "Faithfulness judgement", "judge", tools=False, verdict=VERDICTS, lean=statement,
+                             reading=reading, evidence=evidence)  # fmt: skip
+        if not (word := answer(report, *VERDICTS)):
+            raise Failed(f"the faithfulness of the formal statement was not judged: {UNFINISHED}")
+        return "" if word == "faithful" else report
 
     def statement(self) -> str:
         def gate(folder, _):
@@ -194,7 +196,8 @@ class Stage:
 
     def prove(self) -> str:
         """The assembled file, from a sketch whose lemmas are all proved."""
-        sketch = self.sketch()
+        example = self.run.state.get("counterexample")
+        sketch = self.sketch(f"Testing refutes the theorem, so write refutation.lean. {example}" if example else "")
         for round_ in range(ESCALATIONS + 1):
             lemmas, tasks, solution = self.parse(sketch)
             with ThreadPoolExecutor(PARALLEL) as pool:
@@ -209,47 +212,84 @@ class Stage:
                 if self.parse(sketch)[0].get(name) == lemmas[name]:  # no earlier escalation changed it
                     sketch = self.escalate(sketch, name)
 
-    def go(self) -> str:
-        self.formal = self.statement()
+    def go(self) -> tuple[str, str]:
+        """The proof, saved, and the doubt of the final review about the statement, if any."""
+        given = self.run.state.get("formal")
+        self.formal = given or self.statement()
         self.definitions, self.header = lean.split_statement(self.formal)
-        final = self.prove()
-        ok, problem = lean.verify(self.formal, final, library=self.library)
-        if not ok:
-            raise Failed("verification failed: " + problem)
-        _, review = self.say("3-review", "Final review", "review", tools=False, lean=self.formal)
-        if answer(review, "verdict", VERDICTS) != "faithful":
-            raise Failed("the final review did not accept the formal statement")
-        self.run.save(axioms=problem)  # the axioms that verify found in the proof
-        return final
+        final = self.automatic
+        if not final or accept(self.run, self.formal, final):
+            final = self.prove()
+            if problem := accept(self.run, self.formal, final):
+                raise Failed("verification failed: " + problem)
+        return final, "" if given else self.review()
+
+    def review(self) -> str:
+        try:
+            _, report = self.say("3-review", "Final review", "review", tools=False, verdict=VERDICTS, lean=self.formal)
+        except Failed as failure:
+            return f"the final review did not run: {failure}"
+        doubts = {"revise": "found a discrepancy in the formal statement", "uncertain": "could not decide whether the formal "
+                  "statement is faithful", "": f"has no result: {UNFINISHED}"}  # fmt: skip
+        doubt = doubts.get(answer(report, *VERDICTS))
+        return f"the final review {doubt}" if doubt else ""
+
+
+def accept(run, formal: str, proof: str) -> str:
+    """Saves `proof` as solution.lean if Lean accepts it for the statement `formal`; returns the problem otherwise."""
+    ok, note = lean.verify(formal, proof, library=run.library)
+    if ok:
+        save(run, "solution.lean", proof, note)
+    return "" if ok else note
+
+
+def settle(run) -> tuple[str, str]:
+    """Checks the Lean statement that the user gave before a model works on it, and records what Lean finds. The
+    outcome is "proved", with a note, if automation proves it; "argument" if testing refutes it, so that only the
+    refutation in Lean remains; and otherwise "". ValueError if it does not compile."""
+    formal = run.state["formal"]
+    if run.library and "import Library" not in formal:
+        formal = f"import Library\n{formal}"
+    if problem := gates.statement_problem(formal, run.library):
+        raise ValueError(f"the Lean statement does not compile: {problem}")
+    example, evidence, proof = gates.evidence(formal, run.library)
+    example = run.state.get("counterexample") or example  # a resumed run may test other random instances
+    run.save(formal=formal, evidence=evidence, counterexample=example)
+    if proof and not accept(run, formal, proof):
+        return "proved", " ".join(filter(None, [evidence if gates.VACUOUS in evidence else "", extend(run, proof)]))
+    return "argument" if example else "", ""
 
 
 def formalize(run, argument: str) -> tuple[str, str]:
-    """Stage 3 for the statement of `run`, given an argument for it; returns "proved", "disproved", or ""
-    and a note. The file solution.lean is written only for a proof that lean.verify and the final review
-    accepted; with a library, that proof also joins the library. A verified refutation goes to refutation.lean."""
+    """Stage 3 for the statement of `run`, given an argument for it; returns "proved", "flagged", "disproved", or ""
+    and a note. The file solution.lean is written only for a proof that lean.verify accepted; with a library, a proof
+    whose review also accepts the statement joins the library. A verified refutation goes to refutation.lean."""
     argument = re.sub(r"\A\s*[\W_]*outcome.*\n", "", argument, flags=re.I)
     try:
-        final = Stage(run, argument).go()
+        final, doubt = Stage(run, argument).go()
     except Failed as failure:
         return "", str(failure)
     except Refuted as refuted:
         refutation, axioms = refuted.args
-        run.save(axioms=axioms)
-        save(run, "refutation.lean", refutation)
+        save(run, "refutation.lean", refutation, axioms)
         return "disproved", ""
-    note = ""
+    return ("flagged", doubt) if doubt else ("proved", extend(run, final))
+
+
+def extend(run, final: str) -> str:
+    """Joins a proof to the library of the run, if it has one; returns a note if that failed."""
     if (name := run.state.get("library")) and not run.state.get("library_text"):  # a library read as text is not extended
         try:
             library.extend(name, run.state["id"], run.state["statement"], final)
         except ValueError as error:
-            note = f"the library was not extended: {error}"
-    save(run, "solution.lean", final)
-    return "proved", note
+            return f"the library was not extended: {error}"
+    return ""
 
 
-def save(run, name: str, text: str) -> None:
-    """Writes the verified file `name` and, with a library, standalone.lean, the same file with the library
-    in place of `import Library`, for download."""
+def save(run, name: str, text: str, axioms: str) -> None:
+    """Records the axioms of a verified file, and writes it as `name` and, with a library, as standalone.lean with
+    the library in place of `import Library`, for download."""
+    run.save(axioms=axioms)
     (run.folder / name).write_text(text)
     if run.library:
         (run.folder / "standalone.lean").write_text(library.flatten(run.library, text))

@@ -4,10 +4,12 @@ import json
 import os
 import re
 import sys
+import time
+from pathlib import Path
 
-from utils import SOURCE
+from utils import SOURCE, write_json
 
-SESSION_SECONDS = 3 * 3600
+SESSION_SECONDS = 3 * 3600  # of a session, unless its run sets another limit
 # Longer than the wait for the Lean lock (1200 s) plus a check (600 s).
 TOOL_SECONDS = 2100
 # The variables the tool server needs from its client.
@@ -24,6 +26,42 @@ class SessionError(Exception):
     def __init__(self, message: str, cost: float = 0.0):
         super().__init__(message)
         self.cost = cost
+
+
+def seconds_of(choice: dict) -> float:
+    """The time limit of a session of `choice`."""
+    return 60 * choice["minutes"] if choice.get("minutes") else SESSION_SECONDS
+
+
+def files_of(folder: Path) -> set[str]:
+    """The files of a session's folder, without its transcript; new ones are results of the session."""
+    return {path.name for path in folder.iterdir()} - {"events.jsonl"}
+
+
+def reply_file(folder: Path) -> Path:
+    """Where the reply that the model of a session is writing is shown: beside the folder of the session, in which its
+    scripts could place a link under this name."""
+    return folder.with_name(f".{folder.name}.reply.json")
+
+
+class Progress:
+    """The reply that a model is writing, of which a file shows the length and the end to the page."""
+
+    def __init__(self, folder: Path):
+        self.path = reply_file(folder)
+        self.end()
+
+    def add(self, piece: str) -> None:
+        self.length += len(piece)
+        self.text = (self.text + piece)[-160:]
+        if time.monotonic() - self.saved >= 1:
+            write_json(self.path, {"length": self.length, "text": self.text})
+            self.saved = time.monotonic()
+
+    def end(self) -> None:
+        """The reply is whole, and the transcript holds it."""
+        self.length, self.text, self.saved = 0, "", 0.0
+        self.path.unlink(missing_ok=True)
 
 
 def child_env(provider: str) -> dict:

@@ -11,6 +11,7 @@ did (aiprover_orchestration/search/embed.py): with its retrieval instruction, by
 L2-normalized. Each process maps the vectors from disk, so that the page cache shares them.
 """
 
+import contextlib
 import json
 import os
 import shutil
@@ -18,6 +19,7 @@ import socket
 import socketserver
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -38,7 +40,7 @@ MODEL_FILES = ("config.json", "model.safetensors", "tokenizer.json", "tokenizer_
                "merges.txt")
 SHARED = LEAN_DIR / ".lake" / "embeddings"  # the model, the socket, and the service's pid and log
 MODEL = SHARED / "qwen3-embedding-0.6b"
-SOCKET = SHARED / "embed.sock"
+SOCKET = SHARED / "embed.sock"  # a link to a short path, since the system limits a socket's to about 100 characters
 AGENT = "AIProver-v2"
 INSTRUCTION = ("Given a mathematical statement, concept or proof goal, retrieve the "
                "Lean 4 Mathlib declarations that state or define it")  # fmt: skip
@@ -111,7 +113,7 @@ def ask(text: str) -> np.ndarray | None:
     try:
         with socket.socket(socket.AF_UNIX) as connection:
             connection.settimeout(60)
-            connection.connect(str(SOCKET))
+            connection.connect(os.path.realpath(SOCKET))
             connection.sendall(json.dumps({"text": text}).encode() + b"\n")
             with connection.makefile("rb") as reply:
                 return np.array(json.loads(reply.readline()), dtype=np.float32)
@@ -148,6 +150,16 @@ def alive() -> bool:
         return False
 
 
+def remove_socket() -> None:
+    """Remove the socket of this or an earlier service with its folder and the link to it."""
+    if SOCKET.is_symlink():
+        address = Path(os.readlink(SOCKET))
+        address.unlink(missing_ok=True)
+        with contextlib.suppress(OSError):
+            address.parent.rmdir()
+    SOCKET.unlink(missing_ok=True)
+
+
 def serve() -> None:
     """Fork into the background, so that the service belongs to no tool process, load the model, and answer
     queries one at a time until IDLE_SECONDS pass without one or the resident memory exceeds MEMORY_BYTES."""
@@ -172,12 +184,14 @@ def serve() -> None:
             self.wfile.write(json.dumps(torch.nn.functional.normalize(hidden, dim=-1).tolist()).encode() + b"\n")
             self.server.last = time.monotonic()
 
-    SOCKET.unlink(missing_ok=True)
-    with socketserver.UnixStreamServer(str(SOCKET), Handler) as server:
+    remove_socket()
+    address = os.path.join(tempfile.mkdtemp(prefix="aiprover-"), "s")  # a folder that only its owner can open
+    with socketserver.UnixStreamServer(address, Handler) as server:
+        SOCKET.symlink_to(address)
         server.timeout, server.last = 60, time.monotonic()
         while time.monotonic() - server.last < IDLE_SECONDS and psutil.Process().memory_info().rss < MEMORY_BYTES:
             server.handle_request()
-    SOCKET.unlink(missing_ok=True)
+    remove_socket()
 
 
 if __name__ == "__main__":

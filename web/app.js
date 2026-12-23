@@ -1,10 +1,10 @@
 // The form, the runs list, and one run, chosen by the location hash. A run's page is
 // updated in place, so open steps keep their scroll position and selection.
-const WORDS = {running: "running", proved: "proved in Lean", disproved: "disproved in Lean",
+const WORDS = {running: "running", proved: "proved in Lean", flagged: "proved in Lean, statement not confirmed", disproved: "disproved in Lean",
   argued: "argument accepted, not proved in Lean", refuted: "refutation accepted, not checked in Lean",
-  open: "no accepted argument", error: "error", interrupted: "interrupted"};
-const STATUS_CLASS = {running: "s-running", proved: "s-done", disproved: "s-done", argued: "s-waiting",
-  refuted: "s-waiting", open: "s-idle", error: "s-failed", interrupted: "s-idle"};
+  unproved: "not proved in Lean", open: "no accepted argument", error: "error", interrupted: "interrupted"};
+const STATUS_CLASS = {running: "s-running", proved: "s-done", flagged: "s-waiting", disproved: "s-done", argued: "s-waiting",
+  refuted: "s-waiting", unproved: "s-idle", open: "s-idle", error: "s-failed", interrupted: "s-idle"};
 const STEP_CLASS = {running: "s-running", done: "s-done", failed: "s-failed", interrupted: "s-waiting"};
 const PROVIDERS = {claude: "Claude", codex: "Codex", litellm: "Other"};
 // Each mode's name, its stages (each with the limit), and the intro of the form.
@@ -16,7 +16,10 @@ const MODES = {
   formalize: {name: "Formalize only", stages: 1, title: "Formalize a proof",
     text: "State a theorem and its proof in natural language. The prover proves it in Lean from that proof."}};
 // A referee's outcome; whether Lean confirms it is the run's status, known once stage 3 ends.
-const OUTCOME = {argument: "argument accepted", refuted: "refutation accepted", open: "no accepted argument"};
+const OUTCOME = {argument: "argument accepted", refuted: "refutation accepted", open: "no accepted argument",
+  revise: "judged not faithful", uncertain: "judge uncertain"};
+const LIMITS = {spending: "stopped at its spending limit", turns: "stopped at its limit of turns", time: "stopped at its time limit",
+  faults: "stopped after repeated unusable replies"};
 const SKIPPABLE = ["running", "interrupted", "error", "open", "argued"];
 const MAX_CONTEXT = 2 * 2 ** 30;  // the default of the server, which may set another
 const current = () => location.hash.slice(1);
@@ -55,19 +58,19 @@ function ago(seconds) {
 // Polling waits while the page is hidden; the page is read again once it is shown.
 function poll(work) { timer = setTimeout(() => { if (!document.hidden) work(); }, 5000); }
 
-// The choices of the form, kept in the browser and restored while they are still offered.
-const remembered = () => JSON.parse(localStorage.getItem("aiprover-form") || "{}");
+// The kept choices of the form are restored while they are still offered.
 function pick(select, value) { if ([...select.options].some(option => option.value === value)) select.value = value; }
 function remember() {
   const choice = choices[$("model").value] || {};
   localStorage.setItem("aiprover-form", JSON.stringify({provider: choice.provider, model: choice.model,
-    effort: $("effort").value, lean: $("lean").value, library: $("library").value, mode: mode(), usd: $("usd").value}));
+    effort: $("effort").value, lean: $("lean").value, library: $("library").value, mode: mode(), usd: $("usd").value,
+    turns: $("turns").value, minutes: $("minutes").value}));
 }
 // Forgets the kept choices and selects what a first visit shows; the statement, notes, and files stay.
 function resetForm() {
   localStorage.removeItem("aiprover-form");
   document.querySelector('input[name="mode"][value="full"]').checked = true;
-  $("usd").value = $("usd").defaultValue;
+  for (const id of ["usd", "turns", "minutes"]) $(id).value = $(id).defaultValue;
   for (const select of [$("model"), $("lean"), $("library")]) select.selectedIndex = 0;
   renderModel();
   renderMode();
@@ -87,25 +90,18 @@ async function loadModels(selected) {
   if (index >= 0) $("model").value = index;
   renderModel();
 }
-function removeModel() {
-  return busy($("model-remove"), $("submit-error"), "Removing", async () => {
-    await api(`/api/models/${encodeURIComponent(choices[$("model").value].model)}`, {method: "DELETE"});
-    await loadModels();
-  });
-}
 function renderModel() {
-  const {efforts, provider} = choices[$("model").value];
+  const {efforts} = choices[$("model").value];
   $("effort").replaceChildren(...efforts.map(effort => new Option(effort, effort)));
   pick($("effort"), "high");
   pick($("effort"), remembered().effort);
   $("effort-field").classList.toggle("hidden", efforts.length === 0);
-  $("model-remove").classList.toggle("hidden", provider !== "litellm");
   renderSpend();
 }
 // The most a run may spend, and a warning when the model's account is not signed in.
 function renderSpend() {
-  const provider = choices[$("model").value]?.provider;
-  $("spend").textContent = `A run of this mode spends at most ${usd(MODES[mode()].stages * Number($("usd").value))}.`;
+  const {provider, free} = choices[$("model").value] || {};
+  $("spend").textContent = free ? "This model has no cost, so the limit does not apply." : `A run of this mode spends at most ${usd(MODES[mode()].stages * Number($("usd").value))}.`;
   $("model-account").textContent = signedIn[provider] === null
     ? `Sign in to ${PROVIDERS[provider]} under Setup to use this model.` : "";
 }
@@ -189,7 +185,7 @@ function renderList() {
   $("run-delete-selected").classList.toggle("hidden", !tickedRuns.size);
   const cell = (label, html, title = "") => `<td data-label="${label}" title="${esc(title)}">${html}</td>`;
   // A row shows its title and the start of its statement; its mode and model are in its tooltip.
-  const settled = r => ["proved", "disproved"].includes(r.status);
+  const settled = r => ["proved", "disproved", "flagged"].includes(r.status);
   $("runs").innerHTML = rows.map(r => `<tr data-id="${esc(r.id)}" title="${esc(`${modeOf(r).name} · ${r.model.model}`)}">`
     + cell("Select", isLive(r) ? "" : `<input type="checkbox" data-select="${esc(r.id)}" aria-label="Select this run"${tickedRuns.has(r.id) ? " checked" : ""}>`)
     + cell("Run", `<a class="name" href="#${esc(r.id)}">${esc(titleOf(r))}</a>`
@@ -213,8 +209,9 @@ function submit(event) {
   if ($("context-error").textContent) return;
   return busy($("submit-button"), $("submit-error"), "Starting", async () => {
     const choice = choices[$("model").value], form = new FormData();
-    form.append("submission", JSON.stringify({title: $("title").value.trim(), statement: $("statement").value.trim(), notes: $("notes").value,
+    form.append("submission", JSON.stringify({title: $("title").value.trim(), statement: $("statement").value.trim(), formal: $("formal").value.trim(), notes: $("notes").value,
       usd: Number($("usd").value), mode: mode(), library: $("library").value, lean: $("lean").value,
+      turns: Number($("turns").value) || null, minutes: Number($("minutes").value) || null,
       model: {provider: choice.provider, model: choice.model, effort: $("effort").value}}));
     for (const file of files) form.append("context", file);
     const {id} = await api("/api/runs", {method: "POST", body: form});
@@ -239,7 +236,10 @@ function renderMeter(state, stages) {
 }
 function renderRun(state) {
   $("run-title").textContent = titleOf(state);
-  show($("run-statement"), state.statement);
+  show($("run-statement"), state.statement, !!state.formal && /^(theorem|lemma)\s/.test(state.statement));
+  $("run-formal").classList.toggle("hidden", !state.formal);
+  $("run-formal").querySelector("pre").textContent = state.formal || "";
+  $("run-formal").querySelector("p").textContent = [state.evidence, state.counterexample].filter(Boolean).join(" ");
   $("run-notes").classList.toggle("hidden", !state.notes);
   $("run-notes-text").textContent = state.notes;
   const stages = new Set(state.steps.map(s => s.stage));
@@ -279,6 +279,7 @@ function skippedNote(state, stages) {
   if (stages.has(2)) return "";
   const decided = state.steps.filter(s => s.stage === 1 && s.outcome && s.outcome !== "open").pop();
   if (decided) return `Stage 2 did not run: the referee accepted the ${OUTCOME[decided.outcome].split(" ")[0]} of stage 1.`;
+  if (state.counterexample && !stages.has(1)) return "Stages 1 and 2 did not run: testing in Lean refutes the statement.";
   if (state.mode !== "formalize") return "";
   return stages.has(1) ? "Stage 2 did not run: the run skipped to formalization."
     : "Stages 1 and 2 did not run: the mode Formalize only starts in Lean from the given proof.";
@@ -302,11 +303,12 @@ function renderSteps(state, live) {
       steps.append(element);
     }
     const put = (selector, value) => { element.querySelector(selector).textContent = value; };
-    element.className = `task ${step.status}`;
     put(".title", step.label);
-    put(".status", step.status);
-    element.querySelector(".status").className = `status ${STEP_CLASS[step.status] || ""}`;
-    put(".outcome", (OUTCOME[step.outcome] || "")
+    const refused = step.outcome === "rejected";  // the session ended, but its result did not pass the checks
+    element.className = `task ${refused ? "failed" : step.status}`;
+    put(".status", refused ? "not accepted" : step.status);
+    element.querySelector(".status").className = `status ${refused ? "s-failed" : STEP_CLASS[step.status] || ""}`;
+    put(".outcome", [step.stage === 4 && step.outcome === "revise" ? "corrections requested" : OUTCOME[step.outcome], LIMITS[step.limit]].filter(Boolean).join(", ")
       + (step.outcome === "argument" && live && state.mode !== "prove" ? ", awaiting verification in Lean" : ""));
     put(".cost", {running: "cost so far unknown", interrupted: "cost not recorded"}[step.status] || usd(step.cost_usd));
     put(".time", step.status === "interrupted" ? "" : duration(Math.round((step.ended || Date.now() / 1000) - step.started)));
@@ -356,16 +358,17 @@ function tick() {
 }
 async function showProof(state) {
   const panel = $("proof");
-  const file = {proved: "solution.lean", disproved: "refutation.lean"}[state.status];
+  const file = {proved: "solution.lean", flagged: "solution.lean", disproved: "refutation.lean"}[state.status];
   panel.classList.toggle("hidden", !file);
   if (!file) return;
-  $("proof-title").textContent = state.status === "proved" ? "Lean proof" : "Lean refutation";
+  $("proof-title").textContent = state.status === "disproved" ? "Lean refutation" : "Lean proof";
   $("proof-link").href = `/api/runs/${state.id}/${state.library_build ? "standalone.lean" : file}`;
   // Verification refuses sorry and every axiom outside the standard three; runs before the record of axioms
   // name none.
   $("proof-checks").textContent = `Checked by Lean ${state.lean}: no sorry, and `
     + (state.axioms === "none" ? "no axioms." : state.axioms ? `the axioms ${state.axioms}.`
-      : "no axioms beyond propext, Classical.choice, and Quot.sound (the ones used were not recorded).");
+      : "no axioms beyond propext, Classical.choice, and Quot.sound (the ones used were not recorded).")
+    + (state.steps.length ? "" : " The automation of Lean found the proof without a model.");
   if (!$("proof-details").open || panel.dataset.loaded === state.id) return;
   panel.dataset.loaded = state.id;
   $("proof-text").textContent = await fetchText(`/api/runs/${state.id}/${file}`) ?? "No Lean file.";
@@ -459,10 +462,9 @@ addEventListener("load", () => {
   const saved = remembered();
   const savedMode = document.querySelector(`input[name="mode"][value="${CSS.escape(saved.mode || "")}"]`);
   if (savedMode) savedMode.checked = true;
-  if (saved.usd) $("usd").value = saved.usd;
+  for (const id of ["usd", "turns", "minutes"]) if (saved[id]) $(id).value = saved[id];
   renderMode();
   for (const radio of document.querySelectorAll('input[name="mode"]')) radio.addEventListener("change", renderMode);
-  on("model-remove", "click", removeModel);
   on("model", "change", renderModel);
   on("usd", "input", renderSpend);
   on("context-input", "change", event => {
@@ -474,6 +476,7 @@ addEventListener("load", () => {
     const index = event.target.dataset.remove;
     if (index !== undefined) { files.splice(index, 1); renderFiles(); }
   });
+  on("formal", "input", () => { $("statement").required = !$("formal").value.trim(); });
   on("submit", "submit", submit);
   on("submit", "change", remember);
   on("form-reset", "click", resetForm);

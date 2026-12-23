@@ -7,10 +7,11 @@ from pathlib import Path
 
 from clients import (
     SERVER_ENV,
-    SESSION_SECONDS,
     TOOL_SECONDS,
+    Progress,
     SessionError,
     hidden_env,
+    seconds_of,
     tool_server,
 )
 from openai_codex import ApprovalMode, Codex, CodexConfig, Sandbox
@@ -42,9 +43,9 @@ def price_of(model: str):
                          + used.output_tokens * output)  # fmt: skip
 
 
-def codex_session(choice: dict, prompt: str, folder: Path, usd: float, tools: dict | None) -> tuple[str, float]:
-    """The turn is interrupted at the limit, which applies only to a model of known price; the cost of
-    another is 0."""
+def codex_session(choice: dict, prompt: str, folder: Path, usd: float, tools: dict | None) -> tuple[str, float, str]:
+    """The session is interrupted at a limit. The one of its spending applies only to a model of known price; the cost
+    of another is 0. Its turns are its tool calls."""
     # A sub-agent would spend outside the count of this thread.
     settings = {"web_search": "disabled", "agents": {"enabled": False}}
     if choice["effort"]:
@@ -52,31 +53,43 @@ def codex_session(choice: dict, prompt: str, folder: Path, usd: float, tools: di
     if tools is not None:
         settings["mcp_servers"] = {"lab": tool_server(tools) | {"env_vars": list(SERVER_ENV),
             "default_tools_approval_mode": "approve", "tool_timeout_sec": TOOL_SECONDS}}  # fmt: skip
-    price, text, cost, error = price_of(choice["model"]), "", 0.0, None
+    price, text, cost, error, progress = price_of(choice["model"]), "", 0.0, None, Progress(folder)
+    limits, calls = [], 0
     try:
-        with (open(folder / "events.jsonl", "w") as log,
+        with (open(folder / "events.jsonl", "w", buffering=1) as log,
               connect(folder, tuple(f"features.{name}=false" for name in DISABLED_FEATURES)) as codex):  # fmt: skip
             thread = codex.thread_start(approval_mode=ApprovalMode.deny_all, sandbox=Sandbox.read_only, cwd=str(folder),
                                         ephemeral=True, model=choice["model"], config=settings)  # fmt: skip
             turn = thread.turn(prompt)
-            timer = threading.Timer(SESSION_SECONDS, turn.interrupt)
+            
+            def stop(limit: str) -> None:
+                limits.append(limit)
+                turn.interrupt()
+
+            timer = threading.Timer(seconds_of(choice), stop, ["time"])
             timer.start()
             try:
                 for event in turn.stream():
-                    if event.method == "item/completed":
+                    if event.method.lower().endswith("delta"):  # a piece of an item, which follows whole
+                        progress.add(getattr(event.payload, "delta", ""))
+                    elif event.method == "item/completed":
+                        progress.end()
                         item = event.payload.item.root
                         log.write(json.dumps(item.model_dump(mode="json")) + "\n")
                         text = item.text if item.type == "agentMessage" else text
+                        calls += item.type == "mcpToolCall"
+                        if calls == choice.get("turns") and item.type == "mcpToolCall":
+                            stop("turns")
                     elif event.method == "thread/tokenUsage/updated" and price:
                         cost = price(event.payload.token_usage.total)
                         if cost >= usd:
-                            turn.interrupt()
+                            stop("spending")
                     elif event.method == "turn/completed":
                         error = event.payload.turn.error
             finally:
                 timer.cancel()
     except Exception as failure:
         raise SessionError(str(failure), cost) from failure
-    if error or not (text or cost >= usd > 0):
+    if error or not (text or limits):
         raise SessionError(error.message if error else "codex gave no reply", cost)
-    return text, cost
+    return text, cost, limits[0] if limits else ""

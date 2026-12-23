@@ -25,6 +25,11 @@
       <input id="title" maxlength="120">
       <label for="statement">Statement</label>
       <textarea id="statement" required></textarea>
+      <details><summary class="small">The statement is already in Lean</summary>
+        <label for="formal">Lean statement</label>
+        <textarea id="formal" class="code" spellcheck="false" placeholder="theorem add_zero_eq (n : ℕ) : n + 0 = n := by sorry"></textarea>
+        <p class="help">The last theorem is proved exactly as written, and definitions may precede it. The statement above is then optional.</p>
+      </details>
       <label for="notes"><span id="notes-name">Proof or ideas</span> <small id="notes-hint">(optional)</small></label>
       <textarea id="notes"></textarea>
 
@@ -40,11 +45,17 @@
       <div class="fields">
         <div><label for="library">Library</label><select id="library"><option value="">None</option></select></div>
         <div><label for="lean">Lean release</label><select id="lean"></select></div>
-        <div><label for="model">Model</label><select id="model"></select>
-          <button type="button" class="plain small hidden" id="model-remove">Remove this model</button></div>
+        <div><label for="model">Model</label><select id="model"></select></div>
         <div id="effort-field"><label for="effort">Effort</label><select id="effort"></select></div>
         <div><label for="usd">USD per stage</label><input id="usd" type="number" min="0" step="0.5" value="10" required></div>
       </div>
+      <details><summary class="small">Limits of a session</summary>
+        <div class="fields">
+          <div><label for="turns">Turns</label><input id="turns" type="number" min="2" max="10000" step="1" placeholder="default"></div>
+          <div><label for="minutes">Minutes</label><input id="minutes" type="number" min="1" max="1440" step="1" placeholder="180"></div>
+        </div>
+        <p class="help">A run consists of many sessions, such as an agent or a referee, and each may use this many turns and minutes.</p>
+      </details>
       <p class="help"><span id="spend"></span> <span class="error" id="model-account"></span></p>
       <p class="help">The settings of the last run are kept for the next.
         <button type="button" class="link" id="form-reset">Reset to defaults</button></p>
@@ -75,6 +86,7 @@
     <a class="back" href="#">All runs</a>
     <h1 class="run-title" id="run-title"></h1>
     <div class="goal" id="run-statement"><div class="md"></div><pre class="box"></pre></div>
+    <details class="goal hidden" id="run-formal"><summary>Lean statement</summary><pre class="box"></pre><p class="small note"></p></details>
     <details class="goal hidden" id="run-notes"><summary>Proof or ideas</summary><p id="run-notes-text"></p></details>
 
     <div class="now" id="run-now">

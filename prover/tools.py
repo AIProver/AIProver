@@ -19,7 +19,7 @@ import lean
 
 KINDS = ("plan", "positive", "negative")
 RUN_TIMEOUT = 300
-CHARS = 50_000  # the most characters of one tool result, about 12,000 tokens
+CHARS = 40_000  # the most characters of one tool result, about 10,000 tokens
 MAX_BODY = 4000  # characters of a finding, so that a read of the findings stays below CHARS
 
 
@@ -75,11 +75,13 @@ class Tools:
         return "\n".join(e.name + ("/" if e.is_dir() else "") for e in sorted(self._resolve(path).iterdir()))
 
     @refusing
-    def write_file(self, path: str, content: str) -> str:
-        """Write a file in the working folder, creating it and its folders or replacing it."""
+    def write_file(self, path: str, content: str, append: bool = False) -> str:
+        """Write a file in the working folder, creating it and its folders or replacing it. With `append`, the
+        content joins the end of the file instead, so that a long file can be written in parts."""
         real = self._resolve(path, write=True)
         real.parent.mkdir(parents=True, exist_ok=True)
-        real.write_text(content)
+        with open(real, "a" if append else "w") as file:
+            file.write(content)
         return f"wrote {len(content)} characters to {path}"
 
     @refusing

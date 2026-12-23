@@ -14,4 +14,4 @@ An independent reader, who saw only the Lean code and never the source, wrote th
 {library}
 Lean was asked about the statement without a model: {evidence}
 
-Reply with a first line `Verdict: FAITHFUL` or `Verdict: REVISE`, then, for REVISE, each discrepancy and how to repair it.
+Reply with a first line `Verdict: FAITHFUL`, `Verdict: REVISE`, or `Verdict: UNCERTAIN`. For REVISE, list each discrepancy and how to repair it. UNCERTAIN is only for a source that admits several readings or a question that you cannot settle; name the question, the readings, and what would decide between them.

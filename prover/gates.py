@@ -5,16 +5,24 @@ A task is the text of a file up to and including one `theorem ... := by sorry`, 
 
 import re
 
+from library import DECLARATION, KINDS
+
 import lean
 
 LEMMA_NAME = re.compile(r"[A-Za-z0-9_'.]{1,64}")
 RESERVED = {"solution", "stated", "final_check"}
+VACUOUS = "the theorem is vacuous"
 COUNTEREXAMPLE = "Found a counter-example!"  # of Lean's `plausible`, which tests random instances
+# Tactics that need no hint; every release of Lean must know them, since an unknown one hides the other probes.
 AUTOMATION = "first | contradiction | rfl | omega | (simp_all; done) | decide | aesop"
 
 
 def folder_name(lemma: str) -> str:
     return re.sub(r"[^A-Za-z0-9_]", "_", lemma)
+
+
+def comment_free(text: str) -> str:
+    return re.sub(r"--[^\n]*", "", re.sub(r"/-.*?-/", "", text, flags=re.S))
 
 
 def before_sorry(text: str) -> str:
@@ -43,6 +51,33 @@ def statement_problem(text: str, library=None) -> str:
     except ValueError as error:
         return str(error)
     return allowed(text, True) or compiled(text, library)
+
+
+def given_statement(text: str) -> tuple[str, str]:
+    """A Lean statement of the user in the form of statement.lean, with its last theorem named `solution`, and that
+    theorem as the user wrote it; ValueError with the reason if it has another form."""
+    if not re.search(r"(?m)^import ", text):
+        text = f"import Mathlib\n\n{text}"
+    declarations = list(DECLARATION.finditer(text))
+    if not declarations or not re.match(r"(theorem|lemma)\s", declarations[-1][0]):
+        raise ValueError("its last declaration must be a theorem without modifiers, at the start of a line, such as "
+                         "`theorem name (n : ℕ) : n + 0 = n := by sorry`")  # fmt: skip
+    start, end = declarations[-1].span()
+    if re.search(r"\bin\s*\Z", comment_free(text[:start])):
+        raise ValueError("a line such as `open X in` before its last theorem reaches only that theorem and not the lemmas "
+                         "of its proof; leave out the `in`")  # fmt: skip
+    binders = re.sub(r"\s*:=\s*(by\s+)?sorry\s*\Z", "", text[end:])
+    if ":=" not in text[end:]:
+        binders = binders.rstrip()
+    elif binders == text[end:]:
+        raise ValueError("its last theorem must end the file with `:= by sorry`, without a proof")
+    if another := re.search(rf"(?<![\w.'«])({KINDS}|example)\b", comment_free(binders)):
+        raise ValueError(f"its last declaration, `{another[0]}`, must be a theorem that starts a line")
+    formal = f"{text[:start]}theorem solution{binders} := by sorry\n"
+    lean.split_statement(formal)
+    if problem := allowed(formal, True):
+        raise ValueError(problem)
+    return formal, text[start:end] + binders
 
 
 def parse_sketch(text: str, definitions: str, header: str) -> tuple[dict[str, str], str]:
@@ -125,18 +160,20 @@ def false_lemmas(definitions: str, lemmas: dict[str, str], library=None) -> str:
     return "\n\n".join(f"lemma {name} is false. {example}" for name, example in found.items() if example)
 
 
-def evidence(statement: str, library=None) -> tuple[str, str]:
-    """A counterexample to the formal statement, if testing finds one, and what Lean establishes about
-    it, as the judge reads it: whether its hypotheses contradict each other and whether it is trivial."""
+def evidence(statement: str, library=None) -> tuple[str, str, str]:
+    """A counterexample to the formal statement, if testing finds one; what Lean establishes about it, as the
+    judge reads it: whether its hypotheses contradict each other and whether it is trivial; and the whole file with a
+    proof by automation, if there is one, which `lean.verify` still has to accept."""
     definitions, header = lean.split_statement(statement)
     proofs = {"false_hypotheses": f"exfalso\n  {AUTOMATION}", "trivial": f"intros\n  {AUTOMATION}", "tested": "plausible"}
     probes = {name: header.replace("theorem solution", f"theorem probe_{name}", 1) + f"\n  {proof}"
               for name, proof in proofs.items()}  # fmt: skip
     errors = probe(definitions, probes, library)
     if not errors:
-        return "", "The probes of Lean did not finish."
-    report = ("Lean proves False from the hypotheses before the colon, so the theorem is vacuous unless the source "
+        return "", "The probes of Lean did not finish.", ""
+    report = (f"Lean proves False from the hypotheses before the colon, so {VACUOUS} unless the source "
               "states an impossibility." if not errors["false_hypotheses"] else "Lean finds no contradiction in the hypotheses.")
     if not errors["trivial"]:
         report += " Automation alone proves the theorem; check that it was not narrowed."
-    return counterexample(errors["tested"]), report
+    proof = next((f"{definitions}{header}\n  {proofs[name]}\n" for name in ("trivial", "false_hypotheses") if not errors[name]), "")
+    return counterexample(errors["tested"]), report, proof

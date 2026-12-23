@@ -23,11 +23,16 @@ import library
 import models
 import pypdf
 import utils
+from clients import SessionError
 
 import lean
 
 MODES = ("full", "prove", "formalize")
 ERROR_CHARS = 4000  # of an error in the state; the log keeps all of it
+
+
+class Undecided(SessionError):
+    """A report that does not state the outcome that it was asked for."""
 
 
 class Run:
@@ -40,6 +45,12 @@ class Run:
         with self.lock:
             self.state |= changes
             utils.write_json(self.folder / "state.json", self.state)
+
+    @property
+    def source(self) -> str:
+        """The statement as the prompts show it, with the Lean statement that the user gave, if any."""
+        formal = self.state.get("formal")
+        return self.state["statement"] + (f"\n\nThis Lean theorem states it and decides its meaning:\n```lean\n{formal}```" if formal else "")
 
     def finished(self, name: str) -> str | None:
         """The report of a step done earlier, if any."""
@@ -99,6 +110,14 @@ class Run:
         with self.lock:
             utils.log(self.folder, event, **fields)
 
+    def reject(self, name: str, problem: str) -> None:
+        """Record, once also across resumptions, that the checks refused the result of a finished step."""
+        step = next(s for s in self.state["steps"] if s["name"] == name)
+        if step["outcome"] != "rejected":
+            self.log("attempt rejected", step=name, problem=problem)
+            step.update(outcome="rejected", error=problem)
+            self.save()
+
     def spent(self, stage: int) -> float:
         return sum(s["cost_usd"] for s in self.state["steps"] if s["stage"] == stage)
 
@@ -108,15 +127,24 @@ class Run:
             else self.state["usd"]
 
     def ask(self, name: str, label: str, prompt: str, usd: float, tools: dict | None = None,
-            files: dict | None = None) -> str:
+            files: dict | None = None, verdict: tuple[str, tuple[str, ...]] | None = None) -> str:
         """The report of the step `name`: one session of the run's model, or what it left earlier.
+        With `verdict`, a key and its words, the report must have a line `<key>: <word>`; a session that ends without
+        one is asked once more, and the step then fails, whereas one stopped at a limit has no outcome.
         `files` are written to its folder first; the first character of `name` is its stage."""
         if (report := self.finished(name)) is not None:
             return report
+        try:
+            return self.step(name, label, prompt, usd, tools, files, verdict)
+        except Undecided:
+            return self.step(name, label, prompt, usd, tools, files, verdict)
+
+    def step(self, name: str, label: str, prompt: str, usd: float, tools, files, verdict) -> str:
+        """One session of `ask`, recorded as the step `name`."""
         folder = self.folder / name
         stage = int(name[0])
         entry = {"name": name, "stage": stage, "label": label, "status": "running", "outcome": "",
-                 "cost_usd": 0.0, "started": time.time(), "ended": None, "error": ""}  # fmt: skip
+                 "cost_usd": 0.0, "started": time.time(), "ended": None, "error": "", "limit": ""}  # fmt: skip
         with self.lock:  # agents of a round add their steps at once
             # A step that runs again keeps the cost of its earlier attempts and gets at most what its stage has left.
             earlier = sum(s["cost_usd"] for s in self.state["steps"] if s["name"] == name)
@@ -134,10 +162,14 @@ class Run:
             folder.mkdir()
             for filename, content in (files or {}).items():
                 (folder / filename).write_text(content)
-            report, cost = models.session(self.state["model"], prompt, folder, usd, tools)
+            choice = self.state["model"] | {k: self.state[k] for k in models.LIMITS if self.state.get(k)}
+            report, cost, limit = models.session(choice, prompt, folder, usd, tools)
             (folder / "report.md").write_text(report)
-            self.log("step done", step=name, cost_usd=cost, **({"note": "the spending limit was reached"} if cost >= usd * 0.98 else {}))
-            entry.update(status="done", cost_usd=earlier + cost, outcome=utils.answer(report, "outcome", argue.OUTCOMES) if name.endswith("-referee") else "")
+            outcome = utils.answer(report, *verdict) if verdict else ""
+            if verdict and not outcome and not limit:
+                raise Undecided(f"the report does not state its {verdict[0]}, so that it decides nothing", cost)
+            self.log("step done", step=name, cost_usd=cost, limit=limit)
+            entry.update(status="done", cost_usd=earlier + cost, outcome=outcome, limit=limit)
             return report
         except Exception as error:
             entry.update(status="failed", error=utils.tail(str(error), ERROR_CHARS),
@@ -164,14 +196,20 @@ class Run:
             return
         mode = self.state.get("mode", "full")
         self.save(status="running", error="", steps=steps)
-        self.log("run started", mode=mode, model=self.state["model"], usd=self.state["usd"],
+        self.log("run started", mode=mode, model=models.described(self.state["model"]), usd=self.state["usd"],
                  library=self.state.get("library"), versions=versions())  # fmt: skip
         self.prepare_context()
-        outcome, argument = ("argument", argue.latest(self) or self.state["notes"]) if mode == "formalize" else argue.argue(self)
-        reason = ""
+        outcome, reason = formalize.settle(self) if self.state.get("formal") else ("", "")
+        if outcome != "proved":
+            # A statement that testing refutes needs no argument, but a refutation in Lean.
+            outcome, argument = ("argument", argue.latest(self) or self.state["notes"]) if mode == "formalize" or outcome \
+                else argue.argue(self)  # fmt: skip
         if outcome == "argument" and mode != "prove":
             outcome, reason = formalize.formalize(self, argument)
-        self.save(status={"argument": "argued", "": "argued"}.get(outcome, outcome), error=reason)
+        if outcome in ("", "argument"):  # without a proof in Lean; the argument counts only if a referee accepted it
+            accepted = any(s["outcome"] == "argument" for s in self.state["steps"])
+            outcome = "argued" if accepted else "unproved"
+        self.save(status=outcome, error=reason)
         self.log("run ended", status=self.state["status"], reason=reason)
 
 

@@ -23,7 +23,7 @@ import starlette.formparsers
 from fastapi import Body, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 from starlette.background import BackgroundTask
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from utils import (
@@ -50,6 +50,8 @@ def load_env(path):
 load_env(ROOT / ".env")
 
 import accounts
+import clients
+import gates
 import library
 import models
 import processes
@@ -123,21 +125,32 @@ def refused(status: int):
 class Submission(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
     title: str = Field("", max_length=120)  # by default the page shows the statement's first words
-    statement: str
+    statement: str = ""  # by default the theorem of `formal`
+    formal: str = ""  # the statement in Lean, which is then proved as it is
     notes: str = ""
     model: dict[str, str]
     usd: float = Field(gt=0, le=MAX_USD, strict=True)
     mode: str = "full"
     library: str = ""
     lean: str = ""  # a Lean release; by default the pinned one
+    turns: int | None = Field(None, ge=2, le=10_000)  # of a session: replies of the model, and for Codex tool calls
+    minutes: int | None = Field(None, ge=1, le=1440)  # of a session
 
-    @field_validator("statement")
-    @classmethod
-    def visible(cls, statement: str) -> str:
+    @model_validator(mode="after")
+    def complete(self):
         """A statement of spaces or invisible characters, such as U+200B, would start a run on nothing."""
-        if not any(c.isprintable() and not c.isspace() for c in statement):
+        visible = lambda text: any(c.isprintable() and not c.isspace() for c in text)
+        if visible(self.formal):
+            if self.mode == "prove":
+                raise ValueError("a Lean statement needs a mode that formalizes")
+            try:
+                self.formal, theorem = gates.given_statement(self.formal)
+            except ValueError as error:
+                raise ValueError(f"the Lean statement cannot be used: {error}") from None
+            self.statement = self.statement if visible(self.statement) else theorem
+        elif not visible(self.statement):
             raise ValueError("the statement is empty")
-        return statement
+        return self
 
 
 class Model(BaseModel):
@@ -145,6 +158,17 @@ class Model(BaseModel):
     model: str
     api_base: str = ""
     api_key: str = ""
+    input_price: float | None = Field(None, ge=0, allow_inf_nan=False)  # US dollars per million tokens
+    output_price: float | None = Field(None, ge=0, allow_inf_nan=False)
+    max_tokens: int | None = Field(None, ge=1)  # of one reply
+    context: int | None = Field(None, ge=1)  # tokens; by default what the server tells
+    replace: bool = False  # the model of this name
+
+
+class Endpoint(BaseModel):
+    api_base: str
+    api_key: str = ""
+    name: str = ""  # of the model that is edited, whose key serves at the same address
 
 
 def release(name: str) -> str:
@@ -281,15 +305,30 @@ def get_models():
 
 @app.post("/api/models")
 def add_model(body: Model):
-    """Checks and stores a model of another provider; the check waits for one reply, so this route is not async."""
+    """Checks and stores a model of another provider; the check waits for replies, so this route is not async."""
     with refused(400):
-        models.add_model(body.model_dump())
+        models.add_model(body.model_dump(exclude={"replace"}), body.replace)
     return models.catalog()
 
 
-@app.delete("/api/models/{name}")
-def remove_model(name: str):
-    models.remove_model(name)
+@app.post("/api/models/find")
+def find_models(body: Endpoint):
+    """The models that the server at an address lists."""
+    with refused(400):
+        return models.find_models(body.api_base, body.api_key, body.name)
+
+
+@app.post("/api/models/test")
+def test_model(name: str):
+    with refused(400):
+        models.test_model(models.entry_of(name))
+    return {}
+
+
+@app.delete("/api/models")
+def remove_model(name: str):  # in the query, since a name may hold a slash
+    with refused(400):
+        models.remove_model(name)
     return models.catalog()
 
 
@@ -488,7 +527,8 @@ def actions(event: dict) -> list[str]:
 
 @app.get("/api/runs/{run_id}/{name}/tail")
 def tail(run_id: str, name: str):
-    """The last actions of a step's agent, read from the end of its transcript, events.jsonl."""
+    """The last actions of a step's agent, read from the end of its transcript, events.jsonl, and the end of the
+    reply that it is writing."""
     folder = folder_of(run_id)
     if name not in {step["name"] for step in read_state(folder, {})["steps"]}:
         raise HTTPException(404, "no such step")
@@ -498,6 +538,9 @@ def tail(run_id: str, name: str):
         for event in json_lines(file.read().decode(errors="replace")):  # a cut first or last line is skipped
             with contextlib.suppress(TypeError, KeyError, AttributeError):  # an event of an unexpected shape
                 lines += [" ".join(text.split())[:200] for text in actions(event) if text.strip()]
+    with contextlib.suppress(OSError, ValueError):  # no reply is being written
+        written = read_json(clients.reply_file(folder / name))
+        lines.append(f"Writing, {written['length']:,} characters so far: …{' '.join(written['text'].split())}")
     return lines[-6:]
 
 

@@ -11,7 +11,7 @@ flowchart LR
     F --> L[Verified proof]
 ```
 
-First, one agent works on the statement, and a referee judges whether its argument is complete. If no argument is accepted, three agents then work in parallel and share their findings. Finally, the accepted argument is written in Lean, compared with the original statement, and proved lemma by lemma. A run may also end with a refutation of the statement.
+First, one agent works on the statement, and a referee judges whether its argument is complete. If no argument is accepted, three agents then work in parallel and share their findings. Finally, the accepted argument is written in Lean, compared with the original statement, and proved lemma by lemma. A run may also end with a refutation of the statement. A theorem that is already stated in Lean is proved exactly as written, and one that the automation of Lean settles needs no model.
 
 ## Installation
 
@@ -26,10 +26,10 @@ The installation occupies about 20 GB and consists mostly of downloads. On Linux
 ## Use
 
 1. Open AIProver from the application menu, or from `~/Applications` on macOS.
-2. Select the gear in the header, and sign in to a Claude or Codex subscription or add another model with its API key.
-3. On the Runs page, open New run, enter the statement, and select Start run.
+2. Select the gear in the header, and sign in to a Claude or Codex subscription or add another model. A local model, for example in Ollama, LM Studio, or vLLM, needs only its address.
+3. On the Runs page, open New run, enter the statement in words or in Lean, and select Start run.
 
-The limit in US dollars applies to each of the three stages, so that a run may spend up to three times that amount. The Guide page of the application explains how to write a precise statement, follow a run, and read its result.
+Lean proofs demand a capable model; small local models often fail even on simple theorems. The limit in US dollars applies to each of the three stages, so that a run may spend up to three times that amount. The Guide page of the application explains how to write a precise statement, follow a run, and read its result.
 
 Lean guarantees the proof of the formal statement. The formal statement should therefore be read once to confirm that it expresses the intended theorem.
 

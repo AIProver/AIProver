@@ -12,7 +12,7 @@ The accepted formalization is in `statement.lean`; its header is `{header}`.
 {library}{feedback}
 Rules.
 - Between the definitions and `solution` there may be theorems only: no `def`, `lemma`, `instance`, `open`, `notation`, or comment lines. Each name uses only the characters A-Z, a-z, 0-9, `_`, `'`, `.`, is unique, and is not `solution`. Each lemma may use the earlier ones.
-- Every lemma is simpler than the theorem, small, and stated with Mathlib's vocabulary; every nontrivial step of the argument is a lemma. The proof of `solution` is a short combination of the lemmas. Every line of a lemma or of the proof of `solution` after its first is indented.
+- Every lemma is simpler than the theorem, small, and stated with Mathlib's vocabulary; every nontrivial step of the argument is a lemma. The proof of `solution` is a short combination of the lemmas; a theorem with a short direct proof needs no lemma. Every line of a lemma or of the proof of `solution` after its first is indented.
 - Forbidden in the finished file, comments included: {rules}, and `sorry` outside the lemmas.
 - Every lemma is true as stated: test it on small and extremal cases, with `run_python` or with `plausible` in Lean, which looks for a counterexample. A lemma for which random testing finds one is refused.
 If the theorem is false, write instead `refutation.lean`: the definitions, then `theorem solution : ¬ (<the type of solution>) := by` and a proof without `sorry`; it ends the run once Lean accepts it.

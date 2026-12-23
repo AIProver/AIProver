@@ -58,8 +58,9 @@ def play(run, stage: int, number: int, previous: str) -> str:
         if ledger:
             tools |= {"ledger": path, "author": author or name, "post": name != referee,
                       "round_name": f"{stage}-{number}"}  # claims end with the round
-        text = prompt(template, statement=run.state["statement"], library=run.library_note, **fields)
-        return run.ask(name, f"Round {number}, {label}", text, usd * share, tools, files)
+        text = prompt(template, statement=run.source, library=run.library_note, **fields)
+        return run.ask(name, f"Round {number}, {label}", text, usd * share, tools, files,
+                       ("outcome", OUTCOMES) if name == referee else ())  # fmt: skip
 
     def agent(i: int) -> str | Exception:
         try:

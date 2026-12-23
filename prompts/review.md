@@ -8,4 +8,4 @@ The theorem below was proved in Lean, and Lean has checked the proof, which is o
 {lean}
 </lean>
 {library}
-Reply with a first line `Verdict: FAITHFUL` or `Verdict: REVISE`, then your reasons, in writing suited to a reader who checks every point.
+Reply with a first line `Verdict: FAITHFUL`, `Verdict: REVISE`, or `Verdict: UNCERTAIN`, the last only for a source that admits several readings or a question that you cannot settle, which you then name. Give your reasons after it, in writing suited to a reader who checks every point.

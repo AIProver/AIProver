@@ -1,23 +1,55 @@
 """Sessions of any other model, through the LiteLLM library (https://github.com/BerriAI/litellm).
 
-The loop ends at the spending limit where the price of the model is known, and always at TURNS.
+The loop ends at a limit of spending, turns, or time, shortly before which the model is told to write its results. A
+reply that is cut off or a tool call that cannot be read is explained to the model; a model that goes on so is a
+SessionError, so that its fault is never mistaken for a mathematical result.
 """
 
 import contextlib
 import inspect
 import json
-import os
+import logging
+import re
+import secrets
+import time
+import warnings
 from pathlib import Path
 
 import litellm
 
 litellm.telemetry = False
 litellm.suppress_debug_info = True
+logging.getLogger("LiteLLM").setLevel(logging.ERROR)
+warnings.filterwarnings("ignore", module="pydantic")  # LiteLLM's own objects warn whenever they are written
 
-from clients import SessionError
+from clients import Progress, SessionError, files_of, seconds_of
+from endpoints import is_local, key_of, prices_of
 from tools import Tools
 
-TURNS = 200
+TURNS = 200  # replies of a session, unless its run sets another limit
+NEAR = 0.8  # of a limit, from which on the model is told to finish
+CONTEXT = 128_000  # tokens, of a model whose entry does not tell them
+LOCAL_CONTEXT = 16_000  # the same on this network, where a server may silently drop what exceeds its context
+FULL = 0.6  # of the context, from which on old tool results are cut
+RECENT = 4  # messages whose tool results stay whole then
+REPLY_SECONDS = 1200  # for one reply, since a local model may think for minutes
+BROKEN_CALLS = 5  # replies or tool calls in a row that are cut off or cannot be read
+NOT_JSON = "error: the arguments are not a JSON object"
+CALL_AS_TEXT = re.compile(r"<tool_call>|<function=|\[TOOL_CALLS\]|<\|python_tag\|>")
+THOUGHTS = re.compile(r"<think>.*?</think>", re.S)
+AS_TEXT = "the model writes its tool calls as text, which its server does not read as calls"
+UNREAD = "Your last message holds a tool call as text, which was not carried out. Call the tool through the tool interface."
+CUT_OFF = "the reply was cut off at the limit of its tokens; allow longer replies or a larger context"
+CUT_CALL = ("error: your reply was cut off at the limit of its tokens, so this call was not carried out. Think more briefly, and "
+            "write a long file in parts: first `write_file` with its beginning, then `write_file` with `append` for each further part.")
+CUT_TEXT = "Your last reply was cut off at the limit of its tokens and is lost. Give the whole answer again, more briefly."
+IN_PARTS = " Write a long text to its file in parts instead, with `write_file` and its option `append`."
+NOTICE = "\n\n[This session is near its limit. Write each file that you were asked for now, with what you have, and then end.]"
+LAST = "\n\n[Only one reply is left to you. Use it to write the file that you were asked for, with what you have.]"
+CUT = "\n[the rest was removed, since the context of the model is full; the tool gives it again]"
+KEPT = 500  # characters of a tool result that is cut
+PROBE_SECONDS = 180
+PROBE_LINES = 700  # about 8000 tokens, which the prompts and results of a session easily reach
 
 
 def schema(function) -> dict:
@@ -30,51 +62,190 @@ def schema(function) -> dict:
             "parameters": {"type": "object", "properties": properties, "required": required}}}  # fmt: skip
 
 
-def reply(entry: dict, messages: list, tools: list | None = None):
-    """One reply of the model of `entry`, with its key from the entry or from the variable it names."""
-    key = entry.get("api_key") or os.environ.get(entry.get("api_key_env", ""))
+def reply(entry: dict, messages: list, tools: list | None = None, progress=lambda piece: None, **options):
+    """One reply of the model of `entry`, with its key from the entry or from the variable it names. It arrives in
+    pieces, each of which `progress` receives."""
+    key = key_of(entry) or None
     # LiteLLM would otherwise send the key of the environment's provider to a server without one.
-    options = {"api_base": entry.get("api_base"), "api_key": key or ("none" if entry.get("api_base") else None)}
-    return litellm.completion(model=entry["model"], messages=messages, tools=tools or None, **options)
+    options = {"timeout": REPLY_SECONDS, "max_tokens": entry.get("max_tokens"), "api_base": entry.get("api_base"),
+               "api_key": key or ("none" if entry.get("api_base") else None)} | options  # fmt: skip
+    chunks, deadline = [], time.monotonic() + options["timeout"]
+    wait = options["timeout"] / (options.get("max_retries", 2) + 1)  # for a silent server, which LiteLLM asks three times
+    # Without a count of the server, LiteLLM estimates the tokens of a reply in pieces.
+    for chunk in litellm.completion(model=entry["model"], messages=messages, tools=tools or None, stream=True,
+                                    stream_options={"include_usage": True}, drop_params=True, **options | {"timeout": wait}):  # fmt: skip
+        if time.monotonic() > deadline:
+            raise TimeoutError(f"a reply took more than {options['timeout']} s")
+        chunks.append(chunk)
+        if chunk.choices:
+            delta = chunk.choices[0].delta
+            progress((getattr(delta, "reasoning_content", None) or "") + (delta.content or "")
+                     + "".join(call.function.arguments or "" for call in delta.tool_calls or []))  # fmt: skip
+    answer = litellm.stream_chunk_builder(chunks, messages=messages)
+    if not (answer and answer.choices):
+        raise ValueError("the server sent a reply without content")
+    return answer
 
 
-def call_tool(functions: dict, call) -> str:
-    """The result of a tool call, or its error; invalid arguments become `{}`, which the provider accepts."""
+def cost_of(entry: dict, answer) -> float:
+    """The cost of a reply in US dollars, by the prices of the entry (per million tokens) or else those that LiteLLM
+    knows. A model on this computer or its network is free unless the entry gives a price."""
+    if not (prices := prices_of(entry)):
+        with contextlib.suppress(Exception):  # LiteLLM raises for some unknown models and gives 0 for others
+            if cost := litellm.completion_cost(completion_response=answer):
+                return cost
+        raise SessionError(f"no price is known for {entry['model']}, so the spending limit cannot apply; "
+                           "add the model with its prices, or with 0 if it is free")  # fmt: skip
+    used = answer.usage.prompt_tokens, answer.usage.completion_tokens
+    return sum(count * price for count, price in zip(used, prices)) / 1e6
+
+
+def shorten(messages: list) -> bool:
+    """Cut the older half of the long tool results, for a model whose context is full; False if none is left."""
+    long = [m for m in messages if isinstance(m, dict) and m["role"] == "tool" and len(m["content"]) > KEPT + len(CUT)]
+    for message in long[: (len(long) + 1) // 2]:
+        message["content"] = message["content"][:KEPT] + CUT
+    return bool(long)
+
+
+def call_tool(functions: dict, call) -> tuple[str, bool]:
+    """The result of a tool call, or its error, and whether the call could be read; invalid arguments become `{}`, which the provider accepts."""
     try:
         arguments = json.loads(call.function.arguments or "{}")
         if not isinstance(arguments, dict):
             raise ValueError
     except ValueError:
         call.function.arguments = "{}"
-        return "error: the arguments are not a JSON object"
+        return NOT_JSON, False
     function = functions.get(call.function.name)
+    if not function:
+        return f"error: unknown tool {call.function.name}", False
     try:
-        return str(function(**arguments)) if function else f"error: unknown tool {call.function.name}"
+        inspect.signature(function).bind(**arguments)
+    except TypeError as error:
+        return f"error: the arguments do not fit the tool: {error}", False
+    try:
+        return str(function(**arguments)), True
     except Exception as error:
-        return f"error: {error}"
+        return f"error: {error}", True
 
 
-def hosted_session(entry: dict, prompt: str, folder: Path, usd: float, tools: dict | None) -> tuple[str, float]:
+def fault(answer, tools: bool) -> str:
+    """Why a last reply is no result, or ""."""
+    text = THOUGHTS.sub("", answer.choices[0].message.content or "")
+    if answer.choices[0].finish_reason == "length":
+        return CUT_OFF
+    if tools and CALL_AS_TEXT.search(text):
+        return AS_TEXT
+    return ""
+
+
+def hosted_session(entry: dict, prompt: str, folder: Path, usd: float, tools: dict | None) -> tuple[str, float, str]:
     functions = {f.__name__: f for f in Tools(**tools).functions()} if tools is not None else {}
     schemas = [schema(f) for f in functions.values()]
-    messages, cost, text = [{"role": "user", "content": prompt}], 0.0, ""
-    with open(folder / "events.jsonl", "w") as events:
-        record = lambda message: events.write(json.dumps(message, default=str) + "\n")
-        record(messages[0])
-        for _ in range(TURNS):
-            try:
-                answer = reply(entry, messages, schemas)
-            except Exception as error:
-                raise SessionError(str(error), cost) from error
-            with contextlib.suppress(Exception):  # the price of this model may be unknown
-                cost += litellm.completion_cost(completion_response=answer)
-            message = answer.choices[0].message
-            text = message.content or text
-            record(message.model_dump())
+    messages, cost, text, broken, limit, told = [{"role": "user", "content": prompt}], 0.0, "", 0, "", False
+    progress, given = Progress(folder), files_of(folder)
+    context = entry.get("context") or (LOCAL_CONTEXT if is_local(entry.get("api_base", "")) else CONTEXT)
+    turns, seconds, started = entry.get("turns") or TURNS, seconds_of(entry), time.monotonic()
+    with open(folder / "events.jsonl", "w", buffering=1) as events:  # line by line, since the page follows it
+
+        def add(message: dict) -> None:
             messages.append(message)
-            if not message.tool_calls or cost >= usd:
+            events.write(json.dumps(message, default=str) + "\n")
+
+        events.write(json.dumps(messages[0]) + "\n")
+        for turn in range(1, turns + 1):
+            try:
+                left = seconds - (time.monotonic() - started)
+                answer = reply(entry, messages, schemas, progress.add, timeout=max(1, min(REPLY_SECONDS, left)))
+                cost += cost_of(entry, answer)
+            except litellm.ContextWindowExceededError as error:
+                if not shorten(messages):
+                    raise SessionError(f"the context of the model is too small: {error}", cost) from error
+                continue
+            except Exception as error:
+                if isinstance(error, (litellm.Timeout, TimeoutError)) and left < REPLY_SECONDS:  # the session set this limit
+                    limit = "time"
+                    break
+                raise SessionError(str(error), cost) from error
+            message = answer.choices[0].message
+            text = THOUGHTS.sub("", message.content or "").strip() or text
+            progress.end()
+            events.write(json.dumps(message.model_dump(), default=str) + "\n")
+            messages.append(message)
+            problem = "" if message.tool_calls else fault(answer, bool(functions))
+            if not message.tool_calls and not problem:
                 break
-            for call in message.tool_calls:
-                messages.append({"role": "tool", "tool_call_id": call.id, "content": call_tool(functions, call)})
-                record(messages[-1])
-    return text, cost
+            used = max(cost / usd, turn / turns, (time.monotonic() - started) / seconds)
+            notice = LAST if turn == turns - 1 else NOTICE if used >= NEAR and not told else ""
+            told = told or bool(notice)
+            if problem:
+                broken += 1
+                message.content = message.content or "(cut off)"  # some servers refuse an empty message
+                remedy = UNREAD if problem == AS_TEXT else CUT_TEXT + (IN_PARTS if functions else "")
+                add({"role": "user", "content": remedy + notice})
+            for call in message.tool_calls or []:
+                result, usable = call_tool(functions, call)
+                problem = result
+                if answer.choices[0].finish_reason == "length" and result == NOT_JSON:
+                    problem, result = CUT_OFF, CUT_CALL
+                broken = 0 if usable else broken + 1
+                add({"role": "tool", "tool_call_id": call.id,
+                     "content": result + (notice if call is message.tool_calls[-1] else "")})  # fmt: skip
+            if broken >= BROKEN_CALLS:
+                if files_of(folder) != given:  # what the session wrote before stands
+                    limit = "faults"
+                    break
+                raise SessionError(f"the model's last {broken} replies or tool calls could not be used: {problem}", cost)
+            if used >= 1:
+                limit = "spending" if cost >= usd else "turns" if turn == turns else "time"
+                break
+            if answer.usage.prompt_tokens > FULL * context:
+                shorten(messages[:-RECENT])
+        else:  # the last turns only cut the context
+            limit = "turns"
+    return text, cost, limit
+
+
+def probe(entry: dict) -> None:
+    """Checks that the model answers, calls a tool, reads a long message whole, and has a price; ValueError with the
+    reason otherwise."""
+
+    def report_word(word: str) -> str:
+        """Report the code word."""
+        return "The word is recorded. Reply with OK."
+
+    word = secrets.token_hex(3)
+    messages = [{"role": "user", "content": f"The code word is {word}.\n\n" + "The sum of two even numbers is even.\n" * PROBE_LINES
+                 + "\nCall the tool `report_word` with the code word from the start of this message."}]  # fmt: skip
+    ask = lambda: reply(entry, messages, [schema(report_word)], timeout=PROBE_SECONDS, max_retries=0)
+    try:
+        answer = ask()
+        cost_of(entry, answer)
+        message = answer.choices[0].message
+        if not message.tool_calls:
+            raise ValueError(fault(answer, True) or ("it replied but called no tool, which every run needs" if message.content
+                                                     else "its reply was empty"))  # fmt: skip
+        messages.append(message)
+        for call in message.tool_calls:
+            result, usable = call_tool({"report_word": report_word}, call)
+            messages.append({"role": "tool", "tool_call_id": call.id, "content": result})
+        if not usable:
+            raise ValueError(f"its tool call could not be read: {result}")
+        if word not in message.tool_calls[0].function.arguments:
+            raise ValueError("it did not read a message of about 8000 tokens to the start; give it a larger context")
+        last = ask().choices[0].message
+        if not (last.content or last.tool_calls):
+            raise ValueError("its reply to the result of a tool was empty")
+    except (SessionError, ValueError) as error:
+        raise ValueError(str(error)) from None
+    except litellm.ContextWindowExceededError:
+        raise ValueError("its context is smaller than about 8000 tokens; give it a larger one") from None
+    except (litellm.Timeout, TimeoutError):
+        raise ValueError(f"it did not reply within {PROBE_SECONDS} s") from None
+    except litellm.AuthenticationError:
+        raise ValueError("the server refused the API key") from None
+    except litellm.NotFoundError:
+        raise ValueError(f"the server has no model {entry['model'].split('/', 1)[-1]!r}") from None
+    except Exception as error:
+        raise ValueError(f"the request failed: {error}") from None

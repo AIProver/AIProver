@@ -34,9 +34,21 @@
     proceed in one of the following ways.</p>
   <ul>
     <li>Sign in to a supported subscription account.</li>
-    <li>Choose Add a model and enter its name and LiteLLM model, with an endpoint and API key if required. The
-      model must support tool calls.</li>
+    <li>Add a model that runs on this computer, on the local network, or at an online service, as described
+      below.</li>
   </ul>
+  <h3>Local models</h3>
+  <ol>
+    <li>Start the model in Ollama, LM Studio, vLLM, or another server that offers the OpenAI protocol.</li>
+    <li>In Setup, open Add a model, choose where the model runs, and select Find models. The usual address is
+      filled in, for example <code>localhost:11434</code> for Ollama.</li>
+    <li>Choose the model, and select Test and add. The test checks that the model calls a tool and reads a long
+      message, and it states the reason if the model cannot be used.</li>
+  </ol>
+  <p>A local model needs no API key and has no cost. Its context should hold at least 16,000 tokens, and a larger
+    one is better; in Ollama this is the setting <code>num_ctx</code>, which should also be entered under Prices and token limits, and in vLLM the tool calls must be enabled with
+    <code>--enable-auto-tool-choice</code>. Small models often fail to write Lean, whereas they may still argue simple
+    statements.</p>
   <p>A run whose account is not signed in is refused, and Setup opens with the reason. Setup also installs further
     Lean releases, changes the color theme, and creates libraries of definitions and proved theorems. New library
     in the Library field of the new-run form opens it as well; a Lean file is optional.</p>
@@ -55,6 +67,11 @@
   <p class="example">For every natural number n, n&sup2; + n is even.</p>
   <p>A proof or ideas are optional, although even a short sketch helps the agents and guides the division into
     lemmas. Longer material, such as a cited paper, can be attached as a context file.</p>
+  <h3>A statement in Lean</h3>
+  <p>A theorem that is already stated in Lean is entered under "The statement is already in Lean". The last theorem of
+    the text is proved exactly as written, and definitions may precede it; the statement in words is then optional.
+    Lean first tests the theorem. If its automation finds a proof, the run ends without using a model.</p>
+  <p class="example">theorem add_zero_eq (n : &#8469;) : n + 0 = n := by sorry</p>
 
   <h2 id="starting">4. Starting a run</h2>
   <figure>
@@ -77,7 +94,9 @@
       <tr><td>Formalize only</td><td>Formalization of a proof that is already written.</td></tr>
     </tbody>
   </table>
-  <p>A run spends at most the limit per stage times the number of its stages.</p>
+  <p>A run spends at most the limit per stage times the number of its stages. Every session of a run, such as an agent
+    or a referee, uses the chosen model. Under Limits of a session, the turns and the minutes of each session can be
+    set, which is useful for a local model without a cost. A step that stopped at a limit says so on the run page.</p>
 
   <h2 id="following">5. Following a run</h2>
   <p>The Runs page lists every run with its stage, status, and cost. The list abbreviates
@@ -90,7 +109,7 @@
     <figcaption>The list of runs.</figcaption>
   </figure>
   <p>Selecting a run opens its page, which updates while the run is in progress. Each step under a stage opens to
-    show its report.</p>
+    show its report, and a running step shows its last actions and the reply that is being written.</p>
   <figure class="narrow">
     <img class="shot-dark" src="/static/guide/run-dark.webp" width="1200" height="1558" loading="lazy"
       alt="A run page showing the status proved in Lean, action buttons, and the finished steps of each stage">
@@ -117,10 +136,14 @@
     <tbody>
       <tr><td>running</td><td>The run is in progress.</td></tr>
       <tr><td>proved in Lean</td><td>Lean verified the formal statement.</td></tr>
+      <tr><td>proved in Lean, statement not confirmed</td><td>Lean verified the proof, but the final review found a
+        discrepancy between the formal statement and the original, or could not decide.</td></tr>
       <tr><td>disproved in Lean</td><td>Lean verified the negation of the formal statement.</td></tr>
       <tr><td>argument accepted, not proved in Lean</td><td>A referee accepted an argument that has no Lean
         proof. In Prove only, this appears as "argument accepted".</td></tr>
       <tr><td>refutation accepted, not checked in Lean</td><td>A referee accepted an informal refutation.</td></tr>
+      <tr><td>not proved in Lean</td><td>The formalization ended without a proof, and no referee had accepted an
+        argument, as in a run of Formalize only.</td></tr>
       <tr><td>no accepted argument</td><td>The question remains open, which says nothing about its truth.</td></tr>
       <tr><td>interrupted</td><td>The run was stopped or its process ended.</td></tr>
       <tr><td>error</td><td>The run failed; the page shows the reason.</td></tr>

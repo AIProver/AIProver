@@ -38,6 +38,7 @@ h2 { font-size: 1.15rem; font-weight: 600; margin: 28px 0 8px; }
 input, textarea, select { font: inherit; width: 100%; padding: 5px 7px; color: inherit; background: var(--surface);
                           border: 1px solid var(--line); }
 textarea { min-height: 7rem; resize: vertical; }
+textarea.code { font-family: var(--font-mono); }
 label { display: block; font-weight: 600; margin: 14px 0 3px; }
 label small, .help { font-weight: 400; font-size: .86rem; }
 button { white-space: nowrap; font: inherit; padding: 5px 16px; cursor: pointer; color: var(--bg); background: var(--ink);
@@ -64,7 +65,7 @@ label.check small { display: block; font-size: .88rem; }
 .chips li { display: flex; align-items: center; gap: 6px; padding: 2px 4px 2px 10px; font-size: .88rem;
             background: var(--surface); border: 1px solid var(--line); }
 .chips button { padding: 0 8px; font-size: 1rem; line-height: 1.4; color: var(--muted); background: none; border: 0; }
-.chips button:hover:not(:disabled) { color: var(--fail); background: none; }
+.chips button:hover:not(:disabled):not([data-test], [data-edit]) { color: var(--fail); background: none; }
 /* Setup, a box over the page that the gear of the header opens. */
 .mast .gear { width: 1.9rem; height: 1.9rem; padding: 0; background: none; border: 0; }
 .gear::before { content: ""; display: block; width: 1.3rem; height: 1.3rem; margin: .3rem; background: var(--mast-ink);
@@ -75,6 +76,8 @@ dialog { width: min(34rem, calc(100vw - 32px)); max-height: 85vh; overflow: auto
 dialog::backdrop { background: rgb(0 0 0 / .5); } dialog .list-head { margin: 0 0 12px; } dialog .error { margin: 0 0 12px; }
 .setup { display: grid; gap: 12px; } .setup > * { margin: 0; }
 .setup .theme { justify-content: space-between; } .setup .theme select { width: 9rem; }
+.setup #model-list:empty, #model-status:empty { display: none; } .setup .chips button:is([data-test], [data-edit]) { font-size: .84rem; }
+.setup form .row > input { flex: 1; min-width: 0; }
 .accounts { display: grid; gap: 8px; } .accounts > span { display: flex; align-items: center; gap: 8px; }
 .accounts button { margin-left: auto; }
 .kv { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 8px 24px; margin: 12px 0 0; font-size: .92rem; }

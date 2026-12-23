@@ -16,7 +16,8 @@ import lean
 NAME = re.compile(r"[A-Za-z0-9_-]{1,64}")
 KINDS = "theorem|lemma|def|abbrev|structure|inductive|class|instance"
 MODIFIERS = r"(?:(?:private|protected|noncomputable|partial|nonrec|unsafe)\s+|@\[[^\]]*\]\s*)*"
-DECLARATION = re.compile(rf"^{MODIFIERS}({KINDS})\b\s*([^\s:({{\[⦃]*)")
+# The name ends before the `.{` of explicit universes.
+DECLARATION = re.compile(rf"^{MODIFIERS}({KINDS})\b\s*((?:(?!\.\{{)[^\s:({{\[⦃])*)", re.M)
 CONTENTS_LIMIT = 400
 
 

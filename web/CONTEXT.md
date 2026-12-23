@@ -2,6 +2,19 @@
 
 This folder contains the pages of the application, written in plain HTML, CSS, and JavaScript without a build step. `prover/server.py` serves the pages at `/`, `/runs`, and `/guide`, and the folder itself under `/static`.
 
+The pages load the scripts as follows, and the scripts reach the server only through its routes under `/api`.
+
+```mermaid
+flowchart LR
+    LA[landing.html] --> SE[setup.js]
+    IX[index.html] --> SE
+    GU[guide.html] --> SE
+    IX --> AP[app.js]
+    LA & IX & GU --> AC[activity.js]
+    SE -->|event setup, helpers| AP
+    SE & AP & AC -->|/api| SV[prover/server.py]
+```
+
 | File | Contents |
 | --- | --- |
 | `landing.html`, `index.html`, `guide.html` | The landing page, the page of the runs, and the user guide |

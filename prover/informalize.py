@@ -25,7 +25,7 @@ def informalize(run) -> None:
     source = (run.folder / FILES[status]).read_text()
     names = lemmas(source)
     listed = "\n".join(f"Lemma {n}: {name}" for n, name in enumerate(names, 1)) or "(none)"
-    fields = {"statement": run.state["statement"], "argument": argue.latest(run) or run.state["notes"] or "(none given)",
+    fields = {"statement": run.source, "argument": argue.latest(run) or run.state["notes"] or "(none given)",
               "lean": source, "lemmas": listed, "kind": KINDS[status]}  # fmt: skip
     usd = run.state["usd"] / 3
 
@@ -37,8 +37,9 @@ def informalize(run) -> None:
         return path.read_text()
 
     draft = write("4-informal_1", "Informalization, draft")
-    review = run.ask("4-informal_check", "Informalization, check", utils.prompt("informal_check", draft=draft, **fields), usd)
-    if utils.answer(review, "verdict", VERDICTS) != "accurate":
+    review = run.ask("4-informal_check", "Informalization, check", utils.prompt("informal_check", draft=draft, **fields), usd,
+                     verdict=("verdict", VERDICTS))
+    if utils.answer(review, "verdict", VERDICTS) != "accurate":  # a check that ended at its limit has no verdict
         draft = write("4-informal_2", "Informalization, revision", f"\nA checker compared the draft below with the Lean file:\n\n"
                       f"<draft>\n{draft}\n</draft>\n\n<review>\n{review}\n</review>\n\nCorrect every discrepancy it found.\n")  # fmt: skip
     table = "\n".join(f"| Lemma {n} | `{name}` |" for n, name in enumerate(names, 1))
