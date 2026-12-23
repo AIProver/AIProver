@@ -13,25 +13,12 @@ from pathlib import Path
 from prover import sandbox
 from prover.lean import lean
 from prover.tools import compute, search
-from prover.utils import end_children_on_exit, json_lines, locked, tail
+from prover.utils import end_children_on_exit, json_lines, locked, reported, tail
 
 KINDS = ("plan", "positive", "negative")
 RUN_TIMEOUT = 300
 CHARS = 40_000  # the most characters of one tool result, about 10,000 tokens
 MAX_BODY = 4000  # characters of a finding, so that a read of the findings stays below CHARS
-
-
-def refusing(method):
-    """`method`, which gives a path outside the allowed folders or an unreadable file as an error to the model."""
-
-    @functools.wraps(method)
-    def call(*args, **kwargs):
-        try:
-            return method(*args, **kwargs)
-        except (OSError, ValueError) as error:
-            return f"error: {error}"
-
-    return call
 
 
 class Tools:
@@ -53,7 +40,7 @@ class Tools:
             raise ValueError(f"{path}: outside the allowed folders")
         return real
 
-    @refusing
+    @reported
     def read_file(self, path: str, offset: int = 1, limit: int = 2000) -> str:
         """Read a text file. `offset` is the first line (from 1), `limit` the number of lines."""
         offset = max(offset, 1)
@@ -67,12 +54,12 @@ class Tools:
             return text + f"\n[cut at {CHARS} characters; continue at offset {following}]"
         return text.rstrip("\n") + (f"\n[more lines follow; continue at offset {offset + limit}]" if len(lines) > limit else "")
 
-    @refusing
+    @reported
     def list_files(self, path: str = ".") -> str:
         """List a folder; folders end with a slash."""
         return "\n".join(e.name + ("/" if e.is_dir() else "") for e in sorted(self._resolve(path).iterdir()))
 
-    @refusing
+    @reported
     def write_file(self, path: str, content: str, append: bool = False) -> str:
         """Write a file in the working folder, creating it and its folders or replacing it. With `append`, the
         content joins the end of the file instead, so that a long file can be written in parts."""
@@ -82,7 +69,7 @@ class Tools:
             file.write(content)
         return f"wrote {len(content)} characters to {path}"
 
-    @refusing
+    @reported
     def edit_file(self, path: str, old: str, new: str) -> str:
         """Replace the one occurrence of the text `old` in a file of the working folder by `new`."""
         real = self._resolve(path, write=True)
@@ -92,14 +79,14 @@ class Tools:
         real.write_text(text.replace(old, new))
         return f"edited {path}"
 
-    @refusing
+    @reported
     def run_python(self, path: str) -> str:
         """Run a Python file (numpy, scipy, and sympy are available) without network access, in the
         working folder, which is the only place it can write. Gives the exit code and the output."""
         code, output = sandbox.run([sys.executable, str(self._resolve(path))], self.folder, self.reads, RUN_TIMEOUT)
         return f"exit code {code}\n{output}"
 
-    @refusing
+    @reported
     def lean_check(self, path: str) -> str:
         """Check a Lean file with Lean 4 and Mathlib; `sorry` is allowed and reported as a warning.
         Gives OK or the messages of Lean."""
@@ -254,9 +241,7 @@ class Tools:
 
 
 if __name__ == "__main__":
-    from mcp.server.mcpserver import (
-        MCPServer,  # https://github.com/modelcontextprotocol/python-sdk
-    )
+    from mcp.server.mcpserver import MCPServer  # https://github.com/modelcontextprotocol/python-sdk
 
     end_children_on_exit(serve_parent=True)
     server = MCPServer("lab")

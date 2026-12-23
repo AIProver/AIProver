@@ -23,6 +23,14 @@ saved, opened, found = Path(sys.argv[1]) / "saved.css", [], {}
 QFileDialog.getSaveFileName = staticmethod(lambda *_: (str(saved), ""))
 webbrowser.open = lambda url, *_: opened.append(url)
 CLICK = "(() => {const a = document.createElement('a'); a.href = '%s'; %s; document.body.append(a); a.click()})()"
+# Whether a report shows an exponent above its base, which the layout of KaTeX needs styles for, and runs no script.
+MATH = '''if (document.readyState === 'complete' && window.katex && (() => {
+  const report = document.createElement('div'); report.innerHTML = '<div class="md"></div><pre></pre>';
+  document.body.append(report); show(report, '$x^2$ <b onclick=x>b</b>');
+  const bottom = (text) => [...report.querySelectorAll('.katex-html .mord')].filter((e) => e.textContent === text).pop()
+    .getBoundingClientRect().bottom;
+  return bottom('2') < bottom('x') && !report.querySelector('[onclick]');
+})()) '''
 
 def check():
     page = webview.windows[0]
@@ -39,7 +47,15 @@ def check():
         if saved.is_file() and len(opened) == 2:
             break
         time.sleep(0.2)
-    found["download"], found["opened"] = saved.is_file() and saved.stat().st_size > 0, opened
+    # The page of the runs renders Markdown and LaTeX by the libraries that npm installed. Its policy forbids the `eval`
+    # of evaluate_js, so it tells its result by a link.
+    page.load_url(page.get_current_url() + "runs")
+    for _ in range(100):
+        page.run_js(MATH + CLICK % ("https://example.org/math", ""))
+        time.sleep(0.2)
+        if len(opened) > 2:
+            break
+    found["download"], found["opened"] = saved.is_file() and saved.stat().st_size > 0, opened[:3]
     page.destroy()
 
 start = webview.start
@@ -84,7 +100,7 @@ class WindowTest(unittest.TestCase):
             self.assertEqual(done.returncode, 0, done.stderr[-3000:])
             found = json.loads(done.stdout.splitlines()[-1])
         self.assertEqual(found, {"page": True, "second": 0, "download": True,
-                                 "opened": ["https://example.org/", "https://example.org/paper"], "address left": False, "app id": "aiprover"})  # fmt: skip
+                                 "opened": ["https://example.org/", "https://example.org/paper", "https://example.org/math"], "address left": False, "app id": "aiprover"})  # fmt: skip
 
 
 if __name__ == "__main__":

@@ -38,8 +38,9 @@ async function fetchText(path) {
   const response = await fetch(path);
   return response.ok ? response.text() : null;
 }
-// A report written by an agent loads nothing from elsewhere, since an image or a style could send its data out.
-const NO_REQUESTS = {FORBID_TAGS: ["img", "image", "picture", "video", "audio", "source", "style"], FORBID_ATTR: ["style"]};
+// A report written by an agent loads nothing from elsewhere, since an image could send its data out. The styles of its
+// elements remain, since KaTeX places the parts of a formula by them; the content policy of the page confines them.
+const NO_REQUESTS = {FORBID_TAGS: ["img", "image", "picture", "video", "audio", "source", "style"]};
 // Shows a report rendered as Markdown with LaTeX, or as plain text when the libraries did not load.
 function show(body, source, plain) {
   const html = plain || !window.marked || !window.DOMPurify ? null : DOMPurify.sanitize(marked.parse(source), NO_REQUESTS);

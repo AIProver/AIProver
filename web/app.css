@@ -17,7 +17,7 @@ code, pre { font: .8125rem var(--font-mono); }
 h1 { font-size: 1.55rem; font-weight: 600; line-height: 1.25; margin: 0; overflow-wrap: anywhere; }
 h2 { font-size: 1.15rem; font-weight: 600; margin: 28px 0 8px; }
 
-/* Header: brand, the pages, then the theme picker. */
+/* Header: brand, the pages, then the activity button and the gear of Setup. */
 .mast { background: var(--mast); color: var(--mast-ink); padding: 10px 24px; display: flex; align-items: center;
         gap: 8px 22px; flex-wrap: wrap; position: sticky; top: 0; z-index: 10; }
 @media (max-width: 700px) { .mast { position: static; } html { scroll-padding-top: 0; } }
@@ -137,7 +137,7 @@ button.link { color: var(--accent); }
 .goal summary { cursor: pointer; color: var(--muted); }
 .goal p, #run-error { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 40vh; overflow: auto; }
 .goal p { margin: 4px 0 0; } #run-error { max-height: 30vh; }
-.md { overflow-x: auto; } .goal .md { max-height: 70vh; overflow: auto; } .md > :first-child { margin-top: 0; }
+.md { overflow-x: auto; contain: layout paint; } .goal .md { max-height: 70vh; overflow: auto; } .md > :first-child { margin-top: 0; }
 .md table { border-collapse: collapse; margin: 8px 0; }
 .md th, .md td { border: 1px solid var(--line); padding: 4px 10px; text-align: left; }
 .now { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px 20px; align-items: center; margin: 18px 0 8px;

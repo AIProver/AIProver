@@ -14,15 +14,21 @@ from prover.utils import ROOT, locked, read_json, write_json
 MODELS_FILE = ROOT / "models.json"
 LIMITS = ("turns", "minutes")  # of a session, which a run may set
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
+# The first of each is the default; earlier ones stay, since a run started again keeps its model.
 CLAUDE = {
+    "claude-opus-5-6": ("Opus 5.6", EFFORTS),
+    "claude-sonnet-5-6": ("Sonnet 5.6", EFFORTS),
+    "claude-haiku-5-5": ("Haiku 5.5", EFFORTS),
     "claude-opus-5-5": ("Opus 5.5", EFFORTS),
     "claude-sonnet-5-5": ("Sonnet 5.5", EFFORTS),
     "claude-haiku-4-5-20251001": ("Haiku 4.5", ()),
 }
 CODEX = {
+    "gpt-6.2-sol": ("GPT-6.2 Sol", EFFORTS),
+    "gpt-6.2-astra": ("GPT-6.2 Astra", EFFORTS),
+    "gpt-6.1-terra": ("GPT-6.1 Terra", EFFORTS),
     "gpt-6.1-sol": ("GPT-6.1 Sol", EFFORTS),
     "gpt-6-astra": ("GPT-6 Astra", EFFORTS),
-    "gpt-6.1-terra": ("GPT-6.1 Terra", EFFORTS),
 }
 
 

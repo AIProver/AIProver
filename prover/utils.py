@@ -2,6 +2,7 @@
 
 import contextlib
 import fcntl
+import functools
 import json
 import os
 import re
@@ -31,6 +32,19 @@ def write_atomic(path: Path, text: str, mode: int = 0o644) -> None:
 def tail(text: str, limit: int) -> str:
     """The end of a long output, which holds its result or its last error."""
     return text if len(text) <= limit else f"[the first {len(text) - limit} characters are cut]\n" + text[-limit:]
+
+
+def reported(function):
+    """`function` with a refusal, an unreadable file, or a program that failed given to the model as an error."""
+
+    @functools.wraps(function)
+    def call(*args, **kwargs):
+        try:
+            return function(*args, **kwargs)
+        except (OSError, ValueError, RuntimeError) as error:
+            return f"error: {error}"
+
+    return call
 
 
 def read_json(path: Path):

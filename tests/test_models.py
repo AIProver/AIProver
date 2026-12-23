@@ -459,6 +459,14 @@ class Accounts(Case):
                 self.assertRaisesRegex(accounts.AccountError, "claude.ai/install"):
             accounts.start("claude")
 
+    def test_program_that_ends_without_an_address(self):
+        program = self.root / "claude"
+        program.write_text("#!/bin/sh\necho failed\n")
+        program.chmod(0o755)
+        with patch.object(accounts, "claude_program", return_value=str(program)), \
+                self.assertRaisesRegex(accounts.AccountError, "no sign-in address"):
+            accounts.start("claude")
+
 
 if __name__ == "__main__":
     unittest.main()

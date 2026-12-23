@@ -5,23 +5,37 @@
 # `./setup --lean v4.28.0` then installs another Lean release with its Mathlib cache in lean/releases/.
 set -eu
 cd "$(dirname "$0")"
-# The system packages that are missing: on Linux those of the sandbox (bwrap, socat) and of the build of smsg (c++, make).
+install_packages() {  # the names of the packages for apt, dnf, pacman, and zypper
+    root=$([ "$(id -u)" = 0 ] || echo sudo)
+    echo "Installing the system packages $1, for which sudo may ask for the password."
+    if command -v apt-get >/dev/null; then $root apt-get update -qq && $root apt-get install -y $1
+    elif command -v dnf >/dev/null; then $root dnf install -y $2
+    elif command -v pacman >/dev/null; then $root pacman -S --needed --noconfirm $3
+    elif command -v zypper >/dev/null; then $root zypper install -y $4
+    else false; fi || { echo "Install these first: $1." >&2; exit 1; }
+}
+if [ ! -e lean/.lake/packages ] && [ "$(df -Pk . | tail -n 1 | tr -s ' ' | cut -d ' ' -f 4)" -lt 20000000 ]; then
+    echo "The installation needs 20 GB of free disk space in $PWD." >&2
+    exit 1
+fi
+# The missing programs: on Linux those of the sandbox (bwrap, socat) and of the build of smsg (c++, make).
 missing=
 for tool in git curl $([ "$(uname)" = Darwin ] || echo bwrap socat c++ make); do
     command -v "$tool" >/dev/null || missing="$missing $tool"
 done
-if [ -n "$missing" ]; then
-    root=$([ "$(id -u)" = 0 ] || echo sudo)
-    packages=$(echo "$missing" | sed 's/bwrap/bubblewrap/; s/c++/g++/')
-    echo "Installing the system packages$packages, for which sudo may ask for the password."
-    if command -v apt-get >/dev/null; then $root apt-get update -qq && $root apt-get install -y $packages
-    elif command -v dnf >/dev/null; then $root dnf install -y $(echo "$packages" | sed 's/g++/gcc-c++/')
-    elif command -v pacman >/dev/null; then $root pacman -S --needed --noconfirm $(echo "$packages" | sed 's/g++/gcc/')
-    elif command -v zypper >/dev/null; then $root zypper install -y $(echo "$packages" | sed 's/g++/gcc-c++/')
-    else false; fi || { echo "Install these first:$packages." >&2; exit 1; }
+named() { echo $missing | sed "s/bwrap/bubblewrap/; s/c++/$1/"; }
+[ -z "$missing" ] || install_packages "$(named g++)" "$(named gcc-c++)" "$(named gcc)" "$(named gcc-c++)"
+sandbox_starts() { [ "$(uname)" = Darwin ] || bwrap --ro-bind / / --unshare-all true; }
+profile=bwrap-userns-restrict  # Ubuntu's AppArmor profile that allows bwrap its namespaces, which 24.04 leaves inactive
+if ! sandbox_starts 2>/dev/null && [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null)" = 1 ] \
+        && [ ! -e "/etc/apparmor.d/$profile" ]; then
+    echo "Ubuntu denies the sandbox its namespaces, so its own AppArmor profile for bwrap is activated."
+    install_packages apparmor-profiles
+    $root cp "/usr/share/apparmor/extra-profiles/$profile" /etc/apparmor.d/
+    $root apparmor_parser -r "/etc/apparmor.d/$profile"
 fi
-[ "$(uname)" = Darwin ] || bwrap --ro-bind / / --unshare-all true || {
-    echo "bwrap cannot create a sandbox; the system must allow it unprivileged user namespaces (on Ubuntu, by an AppArmor profile for bwrap)." >&2
+sandbox_starts || {
+    echo "bwrap cannot create a sandbox; the system must allow it unprivileged user namespaces." >&2
     exit 1
 }
 # Node.js runs the sandbox runtime. Without version 22 or later, the official archive is unpacked in .tools/node.
@@ -43,6 +57,16 @@ command -v lake >/dev/null || curl -sSf https://raw.githubusercontent.com/leanpr
 PATH="$HOME/.local/bin:$HOME/.elan/bin:$PATH"
 export PATH
 uv sync --frozen
+# The window brings its own Qt, which needs libraries of the system; dnf and zypper find them by their file names.
+if [ "$(uname)" = Linux ]; then
+    qt=.venv/lib/python3.12/site-packages/PyQt6/Qt6
+    libraries=$(ldd $qt/lib/libQt6WebEngineCore.so.6 $qt/plugins/platforms/libqxcb.so $qt/plugins/platforms/libqwayland.so |
+        sed -n 's/^[[:space:]]*\(.*\) => not found.*/\1()(64bit)/p' | sort -u)
+    [ -z "$libraries" ] || install_packages "libegl1 libgl1 libnss3 libdbus-1-3 libfontconfig1 libglib2.0-bin alsa-utils libxkbfile1 \
+        libxcomposite1 libxdamage1 libxrandr2 libxtst6 libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-keysyms1 libxcb-shape0 \
+        libxcb-xkb1 libxfixes3 libgssapi-krb5-2 libwayland-cursor0" "$libraries" "libglvnd mesa nss dbus fontconfig glib2 wayland alsa-lib libxkbfile libxcomposite libxdamage libxrandr libxtst \
+        libxkbcommon-x11 xcb-util-cursor xcb-util-wm xcb-util-keysyms" "$libraries"
+fi
 if [ "${1:-}" = --lean ]; then exec .venv/bin/python prover/server/releases.py "${2:?name a release, such as v4.28.0}"; fi
 if [ "${AIPROVER_NO_TOOLS:-}" != 1 ]; then
     # The programs of the tools singular, msolve, and homotopy: Julia (https://julialang.org/downloads/), then

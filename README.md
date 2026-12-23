@@ -2,26 +2,22 @@
 
 AIProver takes a theorem in ordinary mathematical language, optionally with a proof or ideas, and returns a proof that the [Lean 4](https://lean-lang.org/) proof assistant has verified. No knowledge of Lean is required.
 
-```mermaid
-flowchart LR
-    S[Statement] --> A[1. One agent argues,<br/>a referee judges]
-    A -->|no accepted argument| B[2. Three agents<br/>share findings]
-    A -->|accepted| F[3. Formalization<br/>in Lean]
-    B -->|accepted| F
-    F --> L[Verified proof]
-```
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="web/guide/architecture-dark.webp">
+  <img src="web/guide/architecture-white.webp" alt="A statement passes through stage 1 with one agent, stage 2 with three agents if stage 1 ends open, and stage 3, the formalization in Lean, to the result. A referee judges the first two stages, a library may be imported, and every step is recorded in the folder of the run.">
+</picture>
 
 First, one agent works on the statement, and a referee judges whether its argument is complete. If no argument is accepted, three agents then work in parallel and share their findings. Finally, the accepted argument is written in Lean, compared with the original statement, and proved lemma by lemma. A run may also end with a refutation of the statement. A theorem that is already stated in Lean is proved exactly as written, and one that the automation of Lean settles needs no model.
 
 ## Installation
 
-The following command, entered in a terminal on Linux or macOS, installs the application and everything it needs. The same command updates it.
+The following command, entered in a terminal, installs the application and everything it needs. The same command updates it.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Logan-Cole-Luna/aiprover-v2/main/install | sh
 ```
 
-The installation occupies about 20 GB and consists mostly of downloads. On Linux it may ask for the administrator password in order to install missing system packages.
+The installation occupies about 20 GB and consists mostly of downloads. It supports macOS 14 or later on Apple silicon, and Linux distributions with glibc 2.34 or later, such as Ubuntu 22.04, Debian 12, and Fedora; on ARM processors, Linux requires glibc 2.39, as in Ubuntu 24.04. Windows is not supported. On Linux, the installer may ask for the administrator password in order to install missing system packages and, on Ubuntu 24.04, to activate the security profile that the sandbox requires.
 
 ## Use
 

@@ -7,7 +7,6 @@ prover/ProverCompute), and builds smsg of SAT Modulo Symmetries. A tool whose pr
 """
 
 import ast
-import functools
 import itertools
 import os
 import random
@@ -21,7 +20,7 @@ from pathlib import Path
 
 from prover import sandbox
 from prover.lean import lean
-from prover.utils import LEAN_DIR, ROOT, SOURCE
+from prover.utils import LEAN_DIR, ROOT, SOURCE, reported
 
 TOOLS = ROOT / ".tools"
 JULIA = TOOLS / "julia" / "bin" / "julia"
@@ -39,19 +38,6 @@ MAX_SWEEP, MAX_ALL, MAX_SPLIT = 200, 1000, 8  # the most sizes, assignments, and
 SATISFIABLE = 10  # the exit code of CaDiCaL, and the result of smsg, on a satisfiable formula
 ANSWERS = {SATISFIABLE: "SATISFIABLE", 20: "UNSATISFIABLE"}
 SIGNS = {ast.Add: 1, ast.UAdd: 1, ast.Sub: -1, ast.USub: -1}
-
-
-def reported(function):
-    """`function` with a ValueError, OSError, or RuntimeError given as its result."""
-
-    @functools.wraps(function)
-    def wrapper(*args, **kwargs):
-        try:
-            return function(*args, **kwargs)
-        except (OSError, ValueError, RuntimeError) as error:
-            return f"error: {error}"
-
-    return wrapper
 
 
 def seconds_of(seconds: int) -> int:
@@ -365,7 +351,8 @@ def decide(tools, text: str, deadline: float, extra=(), proof: Path | None = Non
 
 
 def single(tools, text: str, certificate: str, deadline: float) -> str:
-    proof = tools.folder / f"{certificate}.lrat" if certificate else None
+    # Resolved, since a script may have placed links under these names.
+    proof, lean_file = (tools._resolve(f"{certificate}.{suffix}", write=True) if certificate else None for suffix in ("lrat", "lean"))
     answer, literals, took, output = decide(tools, text, deadline, proof=proof)
     lrat = " ".join(proof.read_text().split()) if proof and answer == "UNSATISFIABLE" else ""
     if proof:
@@ -377,7 +364,6 @@ def single(tools, text: str, certificate: str, deadline: float) -> str:
     if not lrat:
         return head if answer == "UNSATISFIABLE" else f"{head}\n{output[-2000:]}"
     clauses = " ".join(line for line in text.splitlines() if line.strip() and not line.startswith("c"))
-    lean_file = tools.folder / f"{certificate}.lean"
     lean_file.write_text(f'lrat_proof {certificate}\n  "{" ".join(clauses.split())}"\n  "{lrat}"\n')
     return (f"{head}; wrote {lean_file.name} ({len(lrat) // 1000} kB of certificate). It needs "
             "`import Mathlib.Tactic.Sat.FromLRAT`; its theorem binds one proposition per variable, variable 1 "

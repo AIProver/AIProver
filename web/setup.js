@@ -1,6 +1,6 @@
 // Setup: the color theme, the accounts, the models, the libraries, and the Lean releases, in a box over any page. It
 // adds itself to the page with a gear in the header, and tells the page of a change by the event "setup". The
-// helpers at the top are shared with app.js.
+// helpers at the top are shared with app.js and activity.js.
 const $ = id => document.getElementById(id);
 const on = (id, type, handler) => $(id).addEventListener(type, handler);
 const esc = value => String(value ?? "").replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
@@ -281,19 +281,22 @@ async function signIn(service) {
     const {url, code} = await api(`/api/accounts/${service}`, {method: "POST"});
     const link = `<p class="small">Open <a href="${esc(url)}" target="_blank" rel="noopener">the sign-in page</a>`;
     $("sign-in").innerHTML = code
-      ? `${link} and enter the code <code>${esc(code)}</code>; then reload this page.</p>`
-      : `${link}, then paste the code it shows.</p><input id="account-code" aria-label="Sign-in code">`
-        + `<div class="row gap"><button type="button" class="primary" id="account-finish">Finish</button></div>`;
+      ? `${link}, enter the code <code>${esc(code)}</code>, and then select Finish.</p>`
+      : `${link}, then paste the code it shows.</p><input id="account-code" aria-label="Sign-in code">`;
+    $("sign-in").insertAdjacentHTML("beforeend", '<div class="row gap"><button type="button" class="primary" id="account-finish">Finish</button></div>');
   } catch (error) { openSetup(error.message); }
 }
-async function finishSignIn() {
-  try {
+const finishSignIn = () => busy($("account-finish"), $("setup-error"), "Finishing", async () => {
+  if ($("account-code")) {
     const body = JSON.stringify({value: $("account-code").value});
     signedIn.claude = (await api("/api/accounts/claude/code", {method: "POST", body})).account;
-    renderAccounts();
-    $("sign-in").replaceChildren();
-  } catch (error) { openSetup(error.message); }
-}
+  } else {
+    signedIn.codex = (await api("/api/accounts/codex")).account;
+    if (!signedIn.codex) throw new Error("Codex is not signed in yet; enter the code on the sign-in page first.");
+  }
+  renderAccounts();
+  $("sign-in").replaceChildren();
+});
 
 on("setup-open", "click", () => openSetup());
 on("setup-box", "click", event => { if (event.target === $("setup-box")) $("setup-box").close(); });  // a click beside the box

@@ -71,7 +71,10 @@ class ServerTest(unittest.TestCase):
 
 class RoutesTest(ServerTest):
     def test_pages_static_files_and_host(self):
-        self.assertIn("/static/app.js", self.client.get("/runs").text)
+        page = self.client.get("/runs")
+        self.assertIn("/static/app.js", page.text)
+        self.assertNotRegex(page.text, r'(src|href)="https?:')  # the page works offline
+        self.assertIn("default-src 'self'", page.headers["content-security-policy"])
         for path in ("/", "/guide"):
             self.assertIn('href="/runs"', self.client.get(path).text, path)
         self.assertEqual(self.client.get("/static/activity.js").status_code, 200)

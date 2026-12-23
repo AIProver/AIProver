@@ -9,7 +9,7 @@ flowchart LR
     M[Application menu] --> L[app/launch]
     L --> W[prover/server/window.py]
     subgraph One process
-        W --> S[server.py]
+        W --> S[prover/server/app.py]
     end
     S -->|starts| R[Runs, each a process<br/>that outlives the window]
     L -->|output| G[server.log]

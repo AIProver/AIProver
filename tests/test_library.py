@@ -60,6 +60,11 @@ class NoLeanTest(TemporaryLibraries):
             library.extend("new", "1", "t", "import Mathlib\nimport Library\n\ntheorem t : True := trivial\n")
         self.assertEqual(checked.call_args.kwargs["release"], "v4.28.0")  # the library keeps compiling on its release
 
+    def test_imports_below_a_comment(self):
+        noted = "/-\nCopyright. import Nothing\n-/\n-- A note.\nimport Mathlib -- all of it\nimport Library\n\n/-- One. -/\ndef a := 1\n"
+        self.assertEqual(library.combine(["import Mathlib\n\ndef b := 2\n", noted]),
+                         "import Mathlib\n\ndef b := 2\n\n/-\nCopyright. import Nothing\n-/\n-- A note.\n\n/-- One. -/\ndef a := 1\n")
+
     def test_note_and_flatten(self):
         folder = Path(self.temp.name, "build")
         folder.mkdir()

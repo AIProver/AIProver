@@ -18,12 +18,10 @@
   document.querySelector(".mast-tools")?.prepend(opener);
 
   const element = (tag, className, text) => Object.assign(document.createElement(tag), { className, textContent: text ?? "" });
-  const gigabytes = bytes => `${(bytes / 2 ** 30).toFixed(1)} GB`;
-  const megabytes = bytes => bytes >= 2 ** 30 ? gigabytes(bytes) : `${Math.round(bytes / 2 ** 20)} MB`;
   const duration = seconds => seconds < 60 ? `${Math.round(seconds)} s`
     : seconds < 3600 ? `${Math.floor(seconds / 60)} min` : `${Math.floor(seconds / 3600)} h ${Math.floor(seconds % 3600 / 60)} min`;
   const sum = (rows, key) => rows.reduce((total, row) => total + row[key], 0);
-  const usage = rows => `${Math.round(sum(rows, "cpu"))}% · ${megabytes(sum(rows, "memory"))} · ${sum(rows, "threads")} thr`;
+  const usage = rows => `${Math.round(sum(rows, "cpu"))}% · ${size(sum(rows, "memory"))} · ${sum(rows, "threads")} thr`;
   const isOpen = () => document.documentElement.classList.contains("activity-open");
 
   function bar(name, fraction, text, title = "") {
@@ -42,9 +40,8 @@
       event.preventDefault();  // a button in a summary would also fold its group
       if (!confirm(question)) return;
       button.disabled = true;
-      const response = await fetch(`/api/processes/${pid}/kill`, { method: "POST" });
-      panel.querySelector(".activity-error").textContent =
-        response.ok ? "" : (await response.json().catch(() => ({}))).detail || `the kill failed (${response.status})`;
+      const error = await api(`/api/processes/${pid}/kill`, { method: "POST" }).then(() => null, failure => failure);
+      panel.querySelector(".activity-error").textContent = error?.message ?? "";
       refresh();
     });
     return button;
@@ -80,14 +77,14 @@
 
   function show({ groups, totals }) {
     const all = groups.flatMap(entry => entry.processes), used = totals.memory_total - totals.memory_available;
-    opener.querySelector(".activity-count").textContent = `${all.length} proc · ${megabytes(sum(all, "memory"))}`;
+    opener.querySelector(".activity-count").textContent = `${all.length} proc · ${size(sum(all, "memory"))}`;
     panel.querySelector(".activity-totals").replaceChildren(
-      bar("Memory", used / totals.memory_total, `${gigabytes(used)} / ${gigabytes(totals.memory_total)}`),
-      bar("Swap", totals.swap_total ? totals.swap_used / totals.swap_total : 0, `${gigabytes(totals.swap_used)} / ${gigabytes(totals.swap_total)}`),
+      bar("Memory", used / totals.memory_total, `${size(used)} / ${size(totals.memory_total)}`),
+      bar("Swap", totals.swap_total ? totals.swap_used / totals.swap_total : 0, `${size(totals.swap_used)} / ${size(totals.swap_total)}`),
       bar("Load", totals.load / totals.cpus, `${totals.load.toFixed(1)} / ${totals.cpus} CPUs`),
-      bar("App", sum(all, "memory") / totals.memory_total, `${megabytes(sum(all, "memory"))} · ${Math.round(sum(all, "cpu"))}% CPU`,
+      bar("App", sum(all, "memory") / totals.memory_total, `${size(sum(all, "memory"))} · ${Math.round(sum(all, "cpu"))}% CPU`,
         "The private memory of the app's processes, without the files that they share"),
-      bar("Files", totals.shared_files / totals.memory_total, `${megabytes(totals.shared_files)} shared`,
+      bar("Files", totals.shared_files / totals.memory_total, `${size(totals.shared_files)} shared`,
         "The files that the processes map and share through the page cache, such as the .olean files of Mathlib: "
         + "the most that one process maps, held once for all"));
     panel.querySelector(".activity-groups").replaceChildren(...groups.map(group));
@@ -98,8 +95,8 @@
     const mine = ++turn;
     if (document.hidden) return;
     try {
-      const response = await fetch("/api/processes");
-      if (response.ok && mine === turn) show(await response.json());
+      const processes = await api("/api/processes");
+      if (mine === turn) show(processes);
     } catch { /* the server is restarting; the next poll tries again */ }
     if (mine === turn) timer = setTimeout(refresh, isOpen() ? POLL_MS : CLOSED_POLL_MS);
   }

@@ -7,6 +7,7 @@ code is stored or logged.
 """
 
 import atexit
+import contextlib
 import fcntl
 import json
 import os
@@ -87,6 +88,14 @@ def close() -> None:
     waiting = None
 
 
+def said(terminal: int) -> bytes:
+    """What the program of a sign-in writes within a second; nothing once it has ended, which Linux reports as an error."""
+    with contextlib.suppress(OSError):
+        if select.select([terminal], [], [], 1)[0]:
+            return os.read(terminal, 65536)
+    return b""
+
+
 def start(service: str) -> dict:
     """Start a sign-in; return the address, and for Codex the code to enter."""
     global waiting
@@ -117,8 +126,7 @@ def start(service: str) -> dict:
             os.close(program_side)
         output, deadline = b"", time.monotonic() + START_SECONDS
         while time.monotonic() < deadline and waiting[0].poll() is None:
-            if select.select([terminal], [], [], 1)[0]:
-                output += os.read(terminal, 65536)
+            output += said(terminal)
             if address := ADDRESS.search(COLOR.sub(b"", output)):
                 return {"url": address[0].decode(), "code": ""}
         close()
@@ -134,13 +142,8 @@ def finish(code: str) -> None:
         os.write(terminal, code.strip().encode() + b"\r")
         deadline = time.monotonic() + FINISH_SECONDS
         while time.monotonic() < deadline and process.poll() is None:
-            if select.select([terminal], [], [], 1)[0]:
-                try:
-                    output = os.read(terminal, 65536)
-                except OSError:
-                    break
-                if b"successful" in output.lower():  # the program asks for a key once it has signed in
-                    os.write(terminal, b"\r")
+            if b"successful" in said(terminal).lower():  # the program asks for a key once it has signed in
+                os.write(terminal, b"\r")
         succeeded = process.poll() == 0
         close()
     if not succeeded:

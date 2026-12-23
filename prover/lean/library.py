@@ -17,6 +17,8 @@ KINDS = "theorem|lemma|def|abbrev|structure|inductive|class|instance"
 MODIFIERS = r"(?:(?:private|protected|noncomputable|partial|nonrec|unsafe)\s+|@\[[^\]]*\]\s*)*"
 # The name ends before the `.{` of explicit universes.
 DECLARATION = re.compile(rf"^{MODIFIERS}({KINDS})\b\s*((?:(?!\.\{{)[^\s:({{\[⦃])*)", re.M)
+HEAD_PART = re.compile(r"/-.*?-/|--[^\n]*|import [^\n]*|\s+", re.S)  # a comment, an import, or space
+HEAD = re.compile(f"(?:{HEAD_PART.pattern})*", re.S)
 CONTENTS_LIMIT = 400
 
 
@@ -108,10 +110,17 @@ def note(folder) -> str:
 
 
 def _split(text: str) -> tuple[list[str], str]:
-    """The import lines at the start of a file, and the rest."""
-    lines = text.splitlines()
-    count = next((n for n, line in enumerate(lines) if line.strip() and not line.startswith("import ")), len(lines))
-    return [line.strip() for line in lines[:count] if line.strip()], "\n".join(lines[count:]).strip("\n")
+    """The imports at the start of a file, between which comments may stand, and the rest."""
+    end, imports = HEAD.match(text).end(), []
+
+    def take(part) -> str:
+        if not part[0].startswith("import "):
+            return part[0]
+        imports.append(part[0].split("--")[0].strip())
+        return ""
+
+    head = re.sub(r"\n{3,}", "\n\n", HEAD_PART.sub(take, text[:end]))
+    return imports, (head + text[end:]).strip("\n")
 
 
 def combine(texts: list[str]) -> str:

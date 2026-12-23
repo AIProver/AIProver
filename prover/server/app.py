@@ -13,7 +13,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from prover.models import accounts
 from prover.server import lifecycle, runs, settings
-from prover.utils import WEB
+from prover.utils import ROOT, WEB
 
 
 @contextlib.asynccontextmanager
@@ -26,6 +26,7 @@ app = FastAPI(title="AIProver v2", lifespan=lifespan)
 # Starlette compares the host without its port.
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
 app.mount("/static", StaticFiles(directory=WEB))
+app.mount("/vendor", StaticFiles(directory=ROOT / "node_modules", check_dir=False))  # absent before ./setup
 app.include_router(settings.router)
 app.include_router(runs.router)
 
@@ -53,10 +54,13 @@ def account_failed(request, error):
 
 
 PAGES = {"/": "landing.html", "/runs": "index.html", "/guide": "guide.html"}
+# The page of the runs shows text of models, so it loads and contacts nothing but this server and runs no inline script.
+POLICY = {"Content-Security-Policy": "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'"}
 
 
 @app.get("/")
 @app.get("/runs")
 @app.get("/guide")
 def page(request: Request):
-    return FileResponse(WEB / PAGES[request.url.path])
+    path = request.url.path
+    return FileResponse(WEB / PAGES[path], headers=POLICY if path == "/runs" else None)

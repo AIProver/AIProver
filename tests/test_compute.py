@@ -55,6 +55,19 @@ class ComputeTest(FolderTest):
         self.assertTrue(self.tools.sat_solve(script, "3", certificate="two").startswith("UNSATISFIABLE"))
         self.assertIn("lrat_proof two", (self.folder / "two.lean").read_text())
 
+    @unittest.skipUnless(compute.cadical(LEAN_DIR), "no CaDiCaL in the Lean toolchain")
+    def test_certificate_follows_no_link(self):
+        # A script could place such a link, through which the tool, which runs outside the sandbox, would write or read.
+        formula = self.write("no.cnf", "p cnf 1 2\n1 0\n-1 0\n")
+        with tempfile.TemporaryDirectory() as elsewhere:
+            for suffix in ("lean", "lrat"):
+                outside = Path(elsewhere, suffix)
+                outside.write_text("kept")
+                (self.folder / f"c.{suffix}").symlink_to(outside)
+                self.assertIn("error: c.", self.tools.sat_solve(formula, certificate="c"))
+                self.assertEqual(outside.read_text(), "kept")
+                (self.folder / f"c.{suffix}").unlink()
+
     @unittest.skipUnless(compute.SMSG.exists(), "./setup has not built smsg")
     def test_sat_solve_graphs(self):
         # There are 34 graphs on five vertices up to isomorphism.

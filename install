@@ -9,7 +9,7 @@ bundle=$HOME/Applications/AIProver.app
 if [ "${1:-}" = --uninstall ]; then
     rm -f "$entry"
     [ "$(uname)" != Darwin ] || rm -rf "$bundle"
-    echo "Removed the application entry; the program and its runs remain."
+    echo "Removed the application entry; the program and its runs remain in ${AIPROVER_DIR:-$HOME/.local/share/aiprover}."
     exit 0
 fi
 
@@ -18,7 +18,17 @@ if [ -z "${AIPROVER_REPO:-}" ] && [ -x "$here/serve" ]; then
     dir=$(cd "$here" && pwd)
 else
     dir=${AIPROVER_DIR:-$HOME/.local/share/aiprover}
-    command -v git >/dev/null || { echo "Install git first." >&2; exit 1; }
+    if [ "$(uname)" = Darwin ] && ! xcode-select -p >/dev/null 2>&1; then  # /usr/bin/git only asks for these tools
+        xcode-select --install || true
+        echo "Finish the installation of Apple's command line tools in the window that opened, and then run this command again." >&2
+        exit 1
+    fi
+    for manager in "apt-get install -y" "dnf install -y" "pacman -S --noconfirm" "zypper install -y"; do
+        command -v git >/dev/null || ! command -v "${manager%% *}" >/dev/null || {
+            echo "Installing git, for which sudo may ask for the password."
+            $([ "$(id -u)" = 0 ] || echo sudo) $manager git </dev/null  # standard input may hold this script
+        }
+    done
     if [ -d "$dir/.git" ]; then git -C "$dir" pull --ff-only
     else git clone --depth 1 "${AIPROVER_REPO:-https://github.com/Logan-Cole-Luna/aiprover-v2}" "$dir"; fi
 fi
@@ -65,3 +75,4 @@ Categories=Science;Math;
 DESKTOP
     echo "Installed $entry; open AIProver from the applications menu."
 fi
+echo "If AIProver was open during an update, close its window and open it again."

@@ -25,6 +25,6 @@ flowchart TD
 | `releases.py` | The installation of Lean releases |
 | `window.py` | The native window, in whose process the server runs |
 
-A new route belongs in the module of its resource, and a new resource receives a module of its own with a router that `app.py` includes. The import of the package sets the variables of `.env`, since some modules read them when they are imported.
+A new route belongs in the module of its resource, and a new resource receives a module of its own with a router that `app.py` includes. The page of the runs shows text written by models, and the content policy that `app.py` sends with it therefore admits only scripts of the server itself and lets the styles of a formula load nothing from elsewhere; the libraries of the pages come from `node_modules` under `/vendor`. The import of the package sets the variables of `.env`, since some modules read them when they are imported.
 
 A process of a run is recognized by its command line, `stages/run.py` followed by the folder of the run, and no process id is stored. A change of this path makes a running run appear interrupted.
