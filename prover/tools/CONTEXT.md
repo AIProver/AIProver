@@ -21,4 +21,6 @@ flowchart LR
 
 `search_mathlib` ranks declarations by keywords (BM25) and, where an embedding index exists, by the meaning of the query as well. The indexes lie in `.lake/search/` and `.lake/embeddings/` of the project. Without a keyword index the tool is not offered, and without embeddings it ranks by keywords alone. `python prover/tools/search.py --describe [release]` indexes the extracted declarations again.
 
+The keyword index of a release in `CHECKSUMS` is built from a published list of its declarations, which the dataset of the embedding indexes holds in `declarations/`; otherwise, Lean extracts them. For a new release, `python prover/tools/search.py --export [release]` writes this list from the index and prints the checksum that belongs in `CHECKSUMS`.
+
 The working directory of the tool server is the folder of the session, in which a model may write any file. The server must therefore start by the absolute path of `tools.py`, since `python -m` would import modules from that folder outside the sandbox.

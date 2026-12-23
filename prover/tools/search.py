@@ -1,7 +1,9 @@
 """Search of the declarations of a Lean project by keywords and meaning, and the search and reading of arXiv papers.
 
-    python search.py [release]               builds the index of the declarations of a Lean release, by default the pinned one
+    python search.py [release]               builds the index of the declarations of a Lean release, by default the pinned one,
+                                             from the published list of its declarations or else by Lean
     python search.py --describe [release]    builds it again from its documents, without Lean
+    python search.py --export [release]      writes the list of its declarations for PUBLISHED, and prints its checksum
 
 The index in `.lake/search/` ranks declarations by Okapi BM25 (Robertson and Zaragoza, "The Probabilistic Relevance
 Framework: BM25 and Beyond", 2009) over their name, type, docstring, and informal description from LeanSearch v2,
@@ -11,6 +13,8 @@ a date YYYY-MM-DD, papers submitted on or after it are hidden. Adapted from sear
 """
 
 import functools
+import gzip
+import hashlib
 import json
 import os
 import re
@@ -48,6 +52,11 @@ CORPUS_URL = f"https://huggingface.co/datasets/FrenzyMath/lsv2-mathlib-v4.28.0-r
 CORPUS = LEAN_DIR / ".lake" / CORPUS_NAME
 CORPUS_CACHE = (Path(os.environ.get("HF_HOME") or Path.home() / ".cache" / "huggingface") / "hub"
                 / "datasets--FrenzyMath--lsv2-mathlib-v4.28.0-rc1-jsonl" / "snapshots" / CORPUS_REVISION / CORPUS_NAME)
+# The declarations with their descriptions, by release, and the SHA-256 checksum of each list; from a list, the index
+# takes seconds, whereas its extraction by Lean takes about 7 minutes and 7 GB of memory.
+PUBLISHED = f"{embed.DATASET}/main/declarations"
+CHECKSUMS = {"v4.35.0": "a7f7554dc0213675970bb52cd38f679606842b0b4b6f6a6a88c54071555f533e",
+             "v4.28.0": "14673dd0c0bfdc3e75493f4715b5324b8ab586586d4e76a168b2d308a144c6e9"}  # fmt: skip
 LIBRARY_RESULTS = 5
 DOCSTRING = re.compile(r"/--((?:(?!-/).)*)-/\s*(@\[[^\]]*\]\s*)?$", re.S)  # the docstring that ends before a line
 
@@ -228,6 +237,32 @@ def build_index(project, extract: bool = True) -> None:
         output.unlink()
 
 
+def install_index(project, release: str) -> None:
+    """Index the declarations of a project of `release` from their published list, or else by Lean."""
+    if release in CHECKSUMS:
+        folder = index_folder(project)
+        folder.mkdir(parents=True, exist_ok=True)
+        archive = folder / f"{release}.jsonl.gz"
+        try:
+            embed.fetch(f"{PUBLISHED}/{archive.name}", archive)
+            if hashlib.sha256(archive.read_bytes()).hexdigest() != CHECKSUMS[release]:
+                raise OSError("its checksum differs")
+            with gzip.open(archive, "rt") as file:
+                return write_index(folder, [json.loads(line) for line in file])
+        except OSError as error:
+            print(f"The published declarations of {release} are not used: {error}. Lean extracts them instead.", file=sys.stderr)
+        finally:
+            archive.unlink(missing_ok=True)
+    build_index(project)
+
+
+def export(project, release: str) -> None:
+    """Write the list of the declarations of an index to publish, and print its path and checksum."""
+    archive = index_folder(project) / f"{release}.jsonl.gz"
+    archive.write_bytes(gzip.compress((index_folder(project) / "documents.jsonl").read_bytes(), mtime=0))
+    print(archive, hashlib.sha256(archive.read_bytes()).hexdigest())
+
+
 def download(url: str) -> str:
     """The text at `url`, at most one request every INTERVAL seconds among all processes of the machine."""
     PAPERS.mkdir(exist_ok=True)
@@ -333,5 +368,9 @@ def read_paper(arxiv_id: str, page: int) -> str:
 
 
 if __name__ == "__main__":
-    release = [a for a in sys.argv[1:] if a != "--describe"]
-    build_index(lean.lean_dir(release[0] if release else ""), extract="--describe" not in sys.argv)
+    options = {a for a in sys.argv[1:] if a.startswith("--")}
+    release = next((a for a in sys.argv[1:] if a not in options), lean.PINNED)
+    if "--describe" in options:
+        build_index(lean.lean_dir(release), extract=False)
+    else:
+        (export if "--export" in options else install_index)(lean.lean_dir(release), release)

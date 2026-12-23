@@ -11,7 +11,7 @@ First, one agent works on the statement, and a referee judges whether its argume
 
 ## Installation
 
-The following command, entered in a terminal, installs the application and everything it needs. The same command updates it.
+The following command, entered in a terminal, installs the application and everything it needs. The same command updates it to the latest release.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Logan-Cole-Luna/aiprover-v2/main/install | sh
@@ -31,7 +31,7 @@ Lean guarantees the proof of the formal statement. The formal statement should t
 
 ## Development
 
-A checkout is prepared by `./setup` and served to a browser by `./serve` at http://127.0.0.1:8450. The command `./install --uninstall` removes the application and keeps its runs and libraries. The `CONTEXT.md` file of each folder describes its contents and the rules that a change must preserve.
+The workflow `release` on GitHub tests the version in `pyproject.toml` with a complete installation and then publishes it, and the installer follows the latest release. A checkout is prepared by `./setup` and served to a browser by `./serve` at http://127.0.0.1:8450. The command `./install --uninstall` removes the application and keeps its runs and libraries. The `CONTEXT.md` file of each folder describes its contents and the rules that a change must preserve.
 
 | Folder | Contents |
 | --- | --- |

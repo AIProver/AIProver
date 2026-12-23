@@ -119,16 +119,16 @@ class ReleasesTest(unittest.TestCase):
 
         self.download.side_effect = offline
         with mock.patch("prover.server.releases.lean.install", side_effect=install), \
-                mock.patch("prover.server.releases.search.build_index") as build:  # fmt: skip
+                mock.patch("prover.server.releases.search.install_index") as build:  # fmt: skip
             releases.install("v4.29.0")
         self.assertEqual(seen, ["project", "download", "check"])
-        build.assert_called_once_with(lean.lean_dir("v4.29.0"))
+        build.assert_called_once_with(lean.lean_dir("v4.29.0"), "v4.29.0")
         self.download.assert_called_once_with(lean.lean_dir("v4.29.0"), "v4.29.0")
         self.assertEqual(recorded(), "done")
         self.assertTrue((self.root / "v4.29.0" / "ready").exists())
         (self.root / "v4.29.0" / "ready").unlink()
         with mock.patch("prover.server.releases.lean.install"), \
-                mock.patch("prover.server.releases.search.build_index", side_effect=RuntimeError("extraction failed")):
+                mock.patch("prover.server.releases.search.install_index", side_effect=RuntimeError("extraction failed")):
             self.assertRaises(RuntimeError, releases.install, "v4.29.0")
         self.assertEqual(releases.status("v4.29.0")["error"], "extraction failed")
         self.assertFalse((self.root / "v4.29.0" / "ready").exists())

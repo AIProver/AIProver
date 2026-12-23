@@ -8,6 +8,7 @@ on:
   schedule:
     - cron: "0 6 * * 1"
   workflow_dispatch:
+  workflow_call:  # by release.yml, which then includes the installation
 permissions:
   contents: read
 concurrency:
@@ -36,7 +37,7 @@ jobs:
       # test_lean and test_utils need the sandbox, and test_window a desktop.
       - run: >-
           .venv/bin/python -W ignore -m unittest tests.test_run tests.test_models tests.test_server tests.test_releases
-          tests.test_search tests.test_embed tests.test_processes tests.test_gates tests.test_library tests.test_compute
+          tests.test_search tests.test_embed tests.test_processes tests.test_install tests.test_gates tests.test_library tests.test_compute
 
   installation:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'

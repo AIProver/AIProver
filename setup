@@ -109,8 +109,8 @@ if [ -e .tools/julia ]; then  # compiled again after a change, since the sandbox
     touch .tools/ready  # the tests below then call each program in the sandbox
 fi
 (cd lean && lake exe cache get)
-# The keyword index of the declarations that `search_mathlib` searches, with the informal descriptions of
-# LeanSearch v2 (downloaded once, 332 MB, unless Hugging Face's cache holds them): about 7 minutes and 7 GB, once.
+# The keyword index of the declarations that `search_mathlib` searches, built once from their published list (70 MB),
+# or else by Lean in about 7 minutes with 7 GB of memory.
 [ -e lean/.lake/search/bm25.npz ] || .venv/bin/python prover/tools/search.py || echo "No index of declarations; search_mathlib stays hidden." >&2
 # An index without the informal descriptions gains them without running Lean again.
 [ ! -e lean/.lake/search/bm25.npz ] || head -n 1 lean/.lake/search/documents.jsonl | grep -q '"informal"' \

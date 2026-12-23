@@ -134,7 +134,7 @@ def install(release: str) -> None:
         try:
             lean.install(release, phase=report)  # which validates the name before it writes the folder
             report("index")
-            search.build_index(lean.lean_dir(release))  # under the Lean lock and memory limit of Lean checks
+            search.install_index(lean.lean_dir(release), release)
             report("embeddings")
             try:  # without them, search_mathlib ranks by keywords alone
                 if not embed.download(lean.lean_dir(release), release):

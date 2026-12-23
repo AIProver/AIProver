@@ -1,7 +1,7 @@
 #!/bin/sh
 # Install AIProver v2 and an application entry that opens its window, by
 #     curl -fsSL https://raw.githubusercontent.com/Logan-Cole-Luna/aiprover-v2/main/install | sh
-# The repository AIPROVER_REPO is cloned into AIPROVER_DIR; run from a checkout, the script installs that checkout.
+# The latest release of the repository AIPROVER_REPO, or its tag or branch AIPROVER_VERSION, is placed in AIPROVER_DIR; run from a checkout, the script installs that checkout.
 # AIPROVER_SKIP_SETUP=1 skips ./setup. The option --uninstall removes the application entry and keeps the runs.
 set -eu
 entry=${XDG_DATA_HOME:-$HOME/.local/share}/applications/aiprover.desktop
@@ -29,8 +29,14 @@ else
             $([ "$(id -u)" = 0 ] || echo sudo) $manager git </dev/null  # standard input may hold this script
         }
     done
-    if [ -d "$dir/.git" ]; then git -C "$dir" pull --ff-only
-    else git clone --depth 1 "${AIPROVER_REPO:-https://github.com/Logan-Cole-Luna/aiprover-v2}" "$dir"; fi
+    repository=${AIPROVER_REPO:-https://github.com/Logan-Cole-Luna/aiprover-v2}
+    [ ! -d "$dir/.git" ] || repository=$(git -C "$dir" remote get-url origin)
+    tags=$(git ls-remote --tags --refs --sort=-version:refname "$repository" "v*")
+    latest=$(echo "$tags" | sed -n 's|.*refs/tags/\(v[0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)$|\1|p' | head -n 1)
+    version=${AIPROVER_VERSION:-${latest:-main}}
+    echo "Installing AIProver $version in $dir."
+    if [ -d "$dir/.git" ]; then git -C "$dir" fetch -q origin "$version" && git -C "$dir" checkout -q --detach FETCH_HEAD
+    else git -c advice.detachedHead=false clone -q --depth 1 --branch "$version" "$repository" "$dir"; fi
 fi
 cd "$dir"
 [ "${AIPROVER_SKIP_SETUP:-}" = 1 ] || ./setup </dev/null || [ $? = 2 ]  # 2: installed, but a test failed; stdin may hold this script

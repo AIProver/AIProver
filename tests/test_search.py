@@ -1,3 +1,5 @@
+import contextlib
+import hashlib
 import io
 import json
 import os
@@ -31,8 +33,8 @@ DECLARATIONS = [
 ]
 
 
-def reply(text: str):
-    stream = io.BytesIO(text.encode())
+def reply(body: str | bytes):
+    stream = io.BytesIO(body.encode() if isinstance(body, str) else body)
     stream.status = 200
     return mock.MagicMock(__enter__=lambda self: stream)
 
@@ -55,6 +57,25 @@ class DeclarationTest(unittest.TestCase):
         self.assertIn("Nat.Prime : ℕ → Prop", search.search_declarations(self.project, "Nat.Prime", 1))
         search.write_index(search.index_folder(self.project), DECLARATIONS[::-1])
         self.assertEqual(opened.declaration(0)["name"], "Nat.Prime.two_le")
+
+    def test_published_list_gives_the_same_index(self):
+        folder, output = search.index_folder(self.project), io.StringIO()
+        with contextlib.redirect_stdout(output):
+            search.export(self.project, "v1.0.0")
+        path, checksum = output.getvalue().split()
+        published, built = Path(path).read_bytes(), (folder / "bm25.npz").read_bytes()
+        self.assertEqual(hashlib.sha256(published).hexdigest(), checksum)
+        Path(path).unlink()
+        for body, by_lean in ((published, 0), (published[:-1], 1)):  # a list that differs from its checksum is not used
+            (folder / "bm25.npz").unlink()
+            with mock.patch.dict(search.CHECKSUMS, {"v1.0.0": checksum}), \
+                    mock.patch("urllib.request.urlopen", return_value=reply(body)), \
+                    mock.patch.object(search, "build_index") as build, contextlib.redirect_stderr(io.StringIO()):  # fmt: skip
+                search.install_index(self.project, "v1.0.0")
+            self.assertEqual(build.call_count, by_lean)
+            self.assertFalse(Path(path).exists())
+            if not by_lean:
+                self.assertEqual((folder / "bm25.npz").read_bytes(), built)
 
     def test_results_stay_below_the_cut(self):
         long = [{"name": f"Long.n{i}", "module": "M", "kind": "theorem", "type": "x " * 600, "doc": "y " * 300}
