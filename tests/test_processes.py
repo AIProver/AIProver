@@ -35,7 +35,8 @@ class ProcessesTest(unittest.TestCase):
         self.assertIn(shell["label"], ("sh", "bash"))  # macOS runs bash under the name sh
         self.assertEqual({row["label"] for row in sleeps}, {"sleep"})
         self.assertTrue(all(row["depth"] == shell["depth"] + 1 and row["memory"] > 0 for row in sleeps))
-        self.assertLess(rows[os.getpid()]["memory"], psutil.Process().memory_info().rss)
+        if psutil.LINUX:  # macOS does not report shared memory
+            self.assertLess(rows[os.getpid()]["memory"], psutil.Process().memory_info().rss)
         self.assertEqual(processes.label("python3", ["python3", "-u", "/x/run.py", "/r/1"]), "python3 run.py")
         self.assertEqual(processes.label("python3", ["python3", "-c", "print(1)"]), "python3")
         totals = processes.snapshot()["totals"]
