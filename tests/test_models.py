@@ -114,7 +114,7 @@ class Catalog(Case):
 class Server(http.server.BaseHTTPRequestHandler):
     """A model server of the OpenAI protocol, whose `behavior` is that of a good or a faulty model."""
 
-    behavior, requests = "good", 0
+    behavior, requests, last, room = "good", 0, [], 20_000
 
     def log_message(self, *_):
         pass
@@ -126,11 +126,12 @@ class Server(http.server.BaseHTTPRequestHandler):
         self.wfile.write(json.dumps(body).encode())
 
     def do_GET(self):
-        self.send(*((200, {"data": [{"id": "org/m", "max_model_len": 9000}]}) if self.path == "/v1/models" else (404, {})))
+        self.send(*((200, {"data": [{"id": "org/m", "meta": {"n_ctx": 9000}}]}) if self.path == "/v1/models" else (404, {})))
 
     def do_POST(self):
         Server.requests += 1
         messages = json.loads(self.rfile.read(int(self.headers["Content-Length"])))["messages"]
+        Server.last = messages
         word = re.search(r"code word is (\w+)", messages[0]["content"])
         arguments = {"forgetful": '{"word": "?"}', "malformed": "{bad"}.get(self.behavior, json.dumps({"word": word and word[1]}))
         if self.behavior == "cut" and len(messages) == 1:
@@ -139,9 +140,15 @@ class Server(http.server.BaseHTTPRequestHandler):
         calls = self.behavior in ("good", "forgetful", "malformed", "cut") and messages[-1]["role"] != "tool"
         if self.behavior == "small" and sum(len(m["content"] or "") for m in messages) > 3000:
             return self.send(400, {"error": {"message": "This model's maximum context length is 1000 tokens.", "code": 400}})
+        if self.behavior == "wordy":  # it thinks and writes at length, and never ends
+            if len(json.dumps(messages)) > self.room:
+                return self.send(400, {"error": {"message": "This model's maximum context length is 1000 tokens.", "code": 400}})
+            calls, arguments = True, json.dumps({"path": "report.md", "content": "w" * 2000})
         half = len(arguments) // 2
         pieces = [{"tool_calls": [call("report_word", arguments[:half]) | {"index": 0}]},
                   {"tool_calls": [{"index": 0, "function": {"arguments": arguments[half:]}}]}] if calls else [{"content": c} for c in said]  # fmt: skip
+        if self.behavior == "wordy":
+            pieces = [{"reasoning_content": "t" * 2000}, {"tool_calls": [call("write_file", arguments, f"c{Server.requests}") | {"index": 0}]}]
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.end_headers()
@@ -187,6 +194,24 @@ class RealServer(Case):
             priced = hosted.reply(self.entry, [{"role": "user", "content": "x"}], progress=pieces.append)
         self.assertEqual("".join(pieces), "Sure.")
         self.assertGreater(hosted.cost_of(self.entry | {"input_price": 1}, priced), 0)
+
+    def test_a_full_context_loses_the_oldest_replies(self):
+        self.folder.mkdir()
+        session = lambda turns: hosted.hosted_session(self.entry | {"turns": turns}, "the prompt", self.folder, 1.0, {"folder": self.folder})
+        with patch.object(Server, "behavior", "wordy"):
+            self.assertEqual(session(30)[2], "turns")  # it fills the context several times and goes on
+            sent = Server.last
+            self.assertEqual(sent[0]["content"], "the prompt" + hosted.FORGOTTEN)
+            self.assertEqual(sent[1]["role"], "assistant")
+            self.assertTrue(sent[-1]["content"].endswith(hosted.LAST))  # cutting the context takes no turn
+            calls = [c["id"] for m in sent if m["role"] == "assistant" for c in m["tool_calls"]]
+            self.assertEqual(calls, [m["tool_call_id"] for m in sent if m["role"] == "tool"])
+            with patch.object(Server, "room", 3000):  # not even one reply fits
+                (self.folder / "report.md").unlink()
+                self.assertEqual(session(30)[2], "context")
+                self.assertEqual((self.folder / "report.md").read_text(), "w" * 2000)
+            with patch.object(Server, "room", 10), self.assertRaisesRegex(clients.SessionError, "too small for this step"):
+                session(30)
 
     def test_a_call_cut_off_is_explained_to_the_model(self):
         self.folder.mkdir()

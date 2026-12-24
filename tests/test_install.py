@@ -1,6 +1,7 @@
 """Tests of the script install, which follows the releases of a repository, here a small one without a setup."""
 
 import os
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -46,6 +47,19 @@ class InstallTest(unittest.TestCase):
         self.assertEqual(installed(), "tenth")
         (root / "origin").rename(root / "moved")  # an installation follows the repository to a new address
         self.assertEqual(installed(AIPROVER_REPO=(root / "moved").as_uri(), AIPROVER_VERSION="main"), "later")
+
+    def test_fetches_the_list_of_packages_before_git(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        root, bin = Path(temporary.name), Path(temporary.name, "bin")
+        bin.mkdir()
+        for tool in ("sh", "dirname", "id"):
+            (bin / tool).symlink_to(shutil.which(tool))
+        for name, script in (("uname", "echo Linux"), ("sudo", '"$@"'), ("apt-get", f'echo "$1" >>{root}/calls')):
+            (bin / name).write_text(f"#!/bin/sh\n{script}\n")
+            (bin / name).chmod(0o755)
+        subprocess.run([bin / "sh"], input=INSTALL.read_bytes(), cwd=root, env={"HOME": str(root), "PATH": str(bin)}, capture_output=True)
+        self.assertEqual((root / "calls").read_text().split(), ["update", "install"])
 
 
 if __name__ == "__main__":

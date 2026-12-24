@@ -34,10 +34,11 @@ def prices_of(entry: dict) -> list[float] | None:
 
 def listed(base: str, key: str) -> dict[str, int | None]:
     """The models that the server at `base` lists, and the tokens that the context of each holds, if it tells them, as
-    vLLM and OpenRouter do."""
+    vLLM, OpenRouter, and llama.cpp do."""
     headers = {"User-Agent": "AIProver-v2"} | ({"Authorization": f"Bearer {key}"} if key else {})
     with urllib.request.urlopen(urllib.request.Request(f"{base}/models", headers=headers), timeout=SECONDS) as reply:
-        return {m["id"]: m.get("max_model_len") or m.get("context_length") for m in json.load(reply)["data"]}
+        return {m["id"]: m.get("max_model_len") or m.get("context_length") or (m.get("meta") or {}).get("n_ctx")
+                for m in json.load(reply)["data"]}  # fmt: skip
 
 
 def find(address: str, key: str = "") -> dict:

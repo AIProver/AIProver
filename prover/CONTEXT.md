@@ -42,7 +42,7 @@ A folder imports only from those below it in the diagram, and every import names
 
 A change must preserve the following invariants.
 
-1. Model-written code and Lean run only through `sandbox.py`, without network access and with one writable folder. The program writes no file of its own into that folder while a script can run, and links in it are removed when the session ends. Without the sandbox, nothing runs.
+1. Model-written code and Lean run only through `sandbox.py`, without network access and with one writable folder. If a readable folder contains the writable one, as the folder of a run contains those of its agents, its entries are mounted one by one, without hidden and `.tmp` files, so that the writable folder is not covered. The program writes no file of its own into that folder while a script can run, and links in it are removed when the session ends. Without the sandbox, nothing runs.
 2. Only `lean.verify` decides that a run is proved or disproved: the theorem has exactly the type of the audited statement and rests on the standard axioms alone.
 3. The state of a run lies on disk, so that the run survives a restart of the server and resumes from its last finished step. Files of older runs must remain readable.
 4. No process outlives its owner, and every Lean process waits for a slot and for free memory.

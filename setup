@@ -7,12 +7,14 @@ set -eu
 cd "$(dirname "$0")"
 install_packages() {  # the names of the packages for apt, dnf, pacman, and zypper
     root=$([ "$(id -u)" = 0 ] || echo sudo)
-    echo "Installing the system packages $1, for which sudo may ask for the password."
-    if command -v apt-get >/dev/null; then $root apt-get update -qq && $root apt-get install -y $1
-    elif command -v dnf >/dev/null; then $root dnf install -y $2
-    elif command -v pacman >/dev/null; then $root pacman -S --needed --noconfirm $3
-    elif command -v zypper >/dev/null; then $root zypper install -y $4
-    else false; fi || { echo "Install these first: $1." >&2; exit 1; }
+    if command -v apt-get >/dev/null; then packages=$1 manager="apt-get install -y"
+    elif command -v dnf >/dev/null; then packages=$2 manager="dnf install -y"
+    elif command -v pacman >/dev/null; then packages=$3 manager="pacman -S --needed --noconfirm"
+    elif command -v zypper >/dev/null; then packages=$4 manager="zypper install -y"
+    else packages=$1 root= manager=false; fi
+    echo "Installing the system packages $packages, for which sudo may ask for the password."
+    [ "${manager%% *}" != apt-get ] || $root apt-get update -qq || true
+    $root $manager $packages || { echo "Install these first: $packages." >&2; exit 1; }
 }
 if [ ! -e lean/.lake/packages ] && [ "$(df -Pk . | tail -n 1 | tr -s ' ' | cut -d ' ' -f 4)" -lt 20000000 ]; then
     echo "The installation needs 20 GB of free disk space in $PWD." >&2
@@ -66,6 +68,9 @@ if [ "$(uname)" = Linux ]; then
         libxcomposite1 libxdamage1 libxrandr2 libxtst6 libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-keysyms1 libxcb-shape0 \
         libxcb-xkb1 libxfixes3 libgssapi-krb5-2 libwayland-cursor0" "$libraries" "libglvnd mesa nss dbus fontconfig glib2 wayland alsa-lib libxkbfile libxcomposite libxdamage libxrandr libxtst \
         libxkbcommon-x11 xcb-util-cursor xcb-util-wm xcb-util-keysyms" "$libraries"
+    # Without any font of the system, the window shows no text.
+    ! command -v fc-list >/dev/null || [ -n "$(fc-list)" ] \
+        || (install_packages fonts-dejavu-core dejavu-sans-fonts ttf-dejavu dejavu-fonts) || echo "The window may show no text." >&2
 fi
 if [ "${1:-}" = --lean ]; then exec .venv/bin/python prover/server/releases.py "${2:?name a release, such as v4.28.0}"; fi
 if [ "${AIPROVER_NO_TOOLS:-}" != 1 ]; then

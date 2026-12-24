@@ -14,8 +14,9 @@ if [ "${1:-}" = --uninstall ]; then
 fi
 
 here=$(dirname "$0")
-if [ -z "${AIPROVER_REPO:-}" ] && [ -x "$here/serve" ]; then
+if [ -z "${AIPROVER_REPO:-}" ] && [ -f "$0" ] && [ -x "$here/serve" ]; then  # from a pipe, $0 is the shell and no file
     dir=$(cd "$here" && pwd)
+    echo "Installing the checkout in $dir."
 else
     dir=${AIPROVER_DIR:-$HOME/.local/share/aiprover}
     if [ "$(uname)" = Darwin ] && ! xcode-select -p >/dev/null 2>&1; then  # /usr/bin/git only asks for these tools
@@ -26,7 +27,9 @@ else
     for manager in "apt-get install -y" "dnf install -y" "pacman -S --noconfirm" "zypper install -y"; do
         command -v git >/dev/null || ! command -v "${manager%% *}" >/dev/null || {
             echo "Installing git, for which sudo may ask for the password."
-            $([ "$(id -u)" = 0 ] || echo sudo) $manager git </dev/null  # standard input may hold this script
+            root=$([ "$(id -u)" = 0 ] || echo sudo)
+            [ "${manager%% *}" != apt-get ] || $root apt-get update -qq </dev/null || true  # a new system has no list of packages
+            $root $manager git </dev/null  # standard input may hold this script
         }
     done
     repository=${AIPROVER_REPO:-https://github.com/AIProver/AIProver}

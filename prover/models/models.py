@@ -145,7 +145,8 @@ def validate(choice: dict) -> dict:
 def session(choice: dict, prompt: str, folder: Path, usd: float, tools: dict | None = None) -> tuple[str, float, str]:
     """One session in `folder`, of at most `usd`, with the tools `Tools(folder, **tools)`, or none. The choice may
     also limit its `turns` and `minutes`. Returns its text, which is the report.md of its folder if it wrote one,
-    else its last message; its cost; and the limit that ended it, `spending`, `turns`, `time`, or ""."""
+    else its last message; its cost; and the limit that ended it, `spending`, `turns`, `time`,
+    `context`, `faults`, or ""."""
     folder = Path(folder).resolve()
     folder.mkdir(parents=True, exist_ok=True)
     tools, given = None if tools is None else {"folder": folder} | tools, files_of(folder)

@@ -82,7 +82,8 @@ class Tools:
     @reported
     def run_python(self, path: str) -> str:
         """Run a Python file (numpy, scipy, and sympy are available) without network access, in the
-        working folder, which is the only place it can write. Gives the exit code and the output."""
+        working folder, the only place where it can write: files written elsewhere are lost. Gives the exit
+        code and the output."""
         code, output = sandbox.run([sys.executable, str(self._resolve(path))], self.folder, self.reads, RUN_TIMEOUT)
         return f"exit code {code}\n{output}"
 

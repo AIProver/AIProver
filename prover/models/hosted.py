@@ -47,6 +47,8 @@ IN_PARTS = " Write a long text to its file in parts instead, with `write_file` a
 NOTICE = "\n\n[This session is near its limit. Write each file that you were asked for now, with what you have, and then end.]"
 LAST = "\n\n[Only one reply is left to you. Use it to write the file that you were asked for, with what you have.]"
 CUT = "\n[the rest was removed, since the context of the model is full; the tool gives it again]"
+FORGOTTEN = ("\n\n[Your earlier messages of this session were removed, since the context of the model is full. The files that you "
+             "wrote are still in the working folder. Continue from them, and write the file that you were asked for soon.]")
 KEPT = 500  # characters of a tool result that is cut
 PROBE_SECONDS = 180
 PROBE_LINES = 700  # about 8000 tokens, which the prompts and results of a session easily reach
@@ -108,6 +110,17 @@ def shorten(messages: list) -> bool:
     return bool(long)
 
 
+def forget(messages: list) -> bool:
+    """Remove the older half of the replies, each with the results of its calls, for a model whose context is full, and
+    tell so in the prompt; False if only one reply is left."""
+    replies = [i for i, message in enumerate(messages) if message["role"] == "assistant"]
+    if len(replies) < 2:
+        return False
+    del messages[1 : replies[len(replies) // 2]]
+    messages[0]["content"] = messages[0]["content"].removesuffix(FORGOTTEN) + FORGOTTEN
+    return True
+
+
 def call_tool(functions: dict, call) -> tuple[str, bool]:
     """The result of a tool call, or its error, and whether the call could be read; invalid arguments become `{}`, which the provider accepts."""
     try:
@@ -157,16 +170,24 @@ class Session:
         self.messages.append(message)
         self.events.write(json.dumps(message, default=str) + "\n")
 
+    def stop(self, limit: str, problem: str, cause: Exception | None = None) -> None:
+        """End the session at a fault of the model: at `limit` if it wrote files, which then stand, or else by an error."""
+        if files_of(self.folder) == self.given:
+            raise SessionError(problem, self.cost) from cause
+        self.limit = limit
+
     def ask(self):
-        """The next reply, or None if the context was cut instead or the time of the session is over."""
+        """The next reply, before which a full context is cut; None if the session is over."""
         left = self.seconds - (time.monotonic() - self.started)
         try:
             answer = reply(self.entry, self.messages, self.schemas, self.progress.add, timeout=max(1, min(REPLY_SECONDS, left)))
             self.cost += cost_of(self.entry, answer)
         except litellm.ContextWindowExceededError as error:
             if not shorten(self.messages):
-                raise SessionError(f"the context of the model is too small: {error}", self.cost) from error
-            return None
+                if not forget(self.messages):
+                    return self.stop("context", "the context of the model is too small for this step; add the model with a larger one", error)
+                self.told = False  # the notice may be among the messages removed
+            return self.ask()
         except Exception as error:
             if isinstance(error, (litellm.Timeout, TimeoutError)) and left < REPLY_SECONDS:  # the session set this limit
                 self.limit = "time"
@@ -206,7 +227,7 @@ class Session:
     def step(self, turn: int) -> bool:
         """One reply and what follows from it; whether the session goes on."""
         if not (answer := self.ask()):
-            return not self.limit
+            return False
         calls = answer.choices[0].message.tool_calls
         problem = "" if calls else fault(answer, bool(self.functions))
         if not calls and not problem:
@@ -214,9 +235,7 @@ class Session:
         used = max(self.cost / self.usd, turn / self.turns, (time.monotonic() - self.started) / self.seconds)
         problem = self.respond(answer, problem, self.notice(turn, used))
         if self.broken >= BROKEN_CALLS:
-            if files_of(self.folder) == self.given:  # otherwise what the session wrote before stands
-                raise SessionError(f"the model's last {self.broken} replies or tool calls could not be used: {problem}", self.cost)
-            self.limit = "faults"
+            self.stop("faults", f"the model's last {self.broken} replies or tool calls could not be used: {problem}")
         elif used >= 1:
             self.limit = "spending" if self.cost >= self.usd else "turns" if turn == self.turns else "time"
         elif answer.usage.prompt_tokens > FULL * self.context:
@@ -228,8 +247,9 @@ def hosted_session(entry: dict, prompt: str, folder: Path, usd: float, tools: di
     functions = {f.__name__: f for f in Tools(**tools).functions()} if tools is not None else {}
     with open(folder / "events.jsonl", "w", buffering=1) as events:  # line by line, since the page follows it
         session = Session(entry, prompt, folder, usd, functions, events)
-        if all(session.step(turn) for turn in range(1, session.turns + 1)):
-            session.limit = "turns"  # the last turns only cut the context
+        turn = 1
+        while session.step(turn):  # which ends at the limit of turns at the latest
+            turn += 1
     return session.text, session.cost, session.limit
 
 

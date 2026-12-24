@@ -19,7 +19,7 @@ const MODES = {
 const OUTCOME = {argument: "argument accepted", refuted: "refutation accepted", open: "no accepted argument",
   revise: "judged not faithful", uncertain: "judge uncertain"};
 const LIMITS = {spending: "stopped at its spending limit", turns: "stopped at its limit of turns", time: "stopped at its time limit",
-  faults: "stopped after repeated unusable replies"};
+  faults: "stopped after repeated unusable replies", context: "stopped since the context of the model was full"};
 const SKIPPABLE = ["running", "interrupted", "error", "open", "argued"];
 const MAX_CONTEXT = 2 * 2 ** 30;  // the default of the server, which may set another
 const current = () => location.hash.slice(1);
@@ -90,6 +90,7 @@ async function loadModels(selected) {
   const index = choices.findIndex(c => c.provider === provider && c.model === model);
   if (index >= 0) $("model").value = index;
   renderModel();
+  if (run) renderRun(run);  // whose spending is shown only if its model has a price
 }
 function renderModel() {
   const {efforts} = choices[$("model").value];
@@ -233,7 +234,10 @@ function renderMeter(state, stages) {
   const share = limit ? spent / limit : 0;
   $("run-meter").className = `meter${share >= .9 ? " high" : share >= .6 ? " mid" : ""}`;
   $("run-meter").firstElementChild.style.width = `${Math.min(100, 100 * share)}%`;
-  $("run-spent").textContent = `${usd(spent)} of ${usd(limit)} spent`;
+  const {provider, model} = state.model || {};
+  const free = !spent && choices.some(c => c.free && c.provider === provider && c.model === model);
+  $("run-meter").classList.toggle("hidden", free);
+  $("run-spent").textContent = free ? "no cost" : `${usd(spent)} of ${usd(limit)} spent`;
 }
 function renderRun(state) {
   $("run-title").textContent = titleOf(state);

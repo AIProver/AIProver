@@ -25,7 +25,10 @@ const remembered = () => JSON.parse(localStorage.getItem("aiprover-form") || "{}
 async function busy(button, error, label, work) {
   const text = button.textContent;
   [button.disabled, button.textContent, error.textContent] = [true, label, ""];
-  try { await work(); } catch (failure) { error.textContent = failure.message; }
+  try { await work(); } catch (failure) {
+    error.textContent = failure.message;
+    error.scrollIntoView({block: "nearest"});
+  }
   finally {
     button.disabled = false;
     if (button.textContent === label) button.textContent = text;  // unless the work gave it another

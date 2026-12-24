@@ -124,6 +124,19 @@ class ToolsTest(unittest.TestCase):
         self.assertTrue(shown.endswith("continue at offset 2]"))
         self.assertTrue(t.read_file("long.txt", offset=2).endswith("continue at offset 3]"))
 
+    def test_scripts_run_in_a_folder_inside_a_readable_one(self):
+        base = self.folder.parent  # as in stages 1 and 2, whose agents read the folder of the run
+        (base / "state.json.tmp").write_text("passing")
+        t = Tools(self.folder, reads=[base])
+        t.write_file("a.py", "print(open('../shared/a.txt').read())\nopen('own', 'w').write('1')\n"
+                     "for path in ('../shared/a.txt', '../shared/new', '../new'):\n"
+                     "    try: open(path, 'w').write('changed')\n    except OSError: print('refused')\n")  # fmt: skip
+        output = t.run_python("a.py")
+        self.assertTrue(output.startswith("exit code 0\nshared\nrefused\nrefused"), output)
+        self.assertTrue((self.folder / "own").exists())
+        self.assertEqual((self.shared / "a.txt").read_text(), "shared")
+        self.assertFalse((self.shared / "new").exists() or (base / "new").exists())
+
     def test_findings(self):
         ledger = self.folder.parent / "ledger.jsonl"
         one, two, three = (Tools(self.folder, ledger=ledger, author=a) for a in ("a1", "a2", "a3"))

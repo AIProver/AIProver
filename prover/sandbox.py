@@ -78,12 +78,24 @@ def used_gb(process: subprocess.Popen) -> float:
     return total / 2**30
 
 
+def around(read: str, folder: str) -> list[str]:
+    """What to mount so that `read` is readable: itself, or its entries if it contains the writable `folder`, which it would
+    cover. Hidden and `.tmp` files, which the program replaces at any time, are then left out."""
+    if not Path(folder).is_relative_to(read):
+        return [read]
+    if read == folder:
+        return []
+    entries = [e.path for e in os.scandir(read) if not e.name.startswith(".") and not e.name.endswith(".tmp")]
+    return [path for entry in entries for path in around(entry, folder)]
+
+
 def run(command: list[str], folder, reads=(), timeout: float = 120, memory_gb: float = 4,
         env: dict | None = None) -> tuple[int, str]:
     """Run `command` in the sandbox, where only `folder` is writable, and `reads`, the Python in use, and the
     system are readable; its exit code and output. At the timeout or a limit of memory, it and everything it
     started are ended, the code is -1, and the output names the reason."""
-    folder, reads = os.path.realpath(folder), [os.path.realpath(path) for path in reads]
+    folder = os.path.realpath(folder)
+    reads = [path for read in reads for path in around(os.path.realpath(read), folder)]
     env = {"PATH": "/usr/bin:/bin", "HOME": folder, "LANG": "C.UTF-8", "PYTHONDONTWRITEBYTECODE": "1"} | (env or {})
     limit = memory_gb + MAPPED_GB
 
