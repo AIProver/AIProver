@@ -233,10 +233,11 @@ def continue_run(run_id: str):
 
 @router.post("/api/runs/{run_id}/skip")
 def skip(run_id: str):
-    """Starts the run again in formalization mode, from the argument at hand, once no stage 3 step exists."""
+    """Starts the run again in formalization mode, from the argument or the accepted refutation at hand, once no stage 3
+    step exists."""
     folder = lifecycle.folder_of(run_id)
     state = lifecycle.saved_state(folder)
-    if state["status"] not in ("running", "interrupted", "error", "open", "argued") or any(
+    if state["status"] not in ("running", "interrupted", "error", "open", "argued", "refuted") or any(
             step["stage"] == 3 for step in state["steps"]):  # fmt: skip
         raise HTTPException(409, "the run cannot skip to formalization")
     lifecycle.end(folder, "skip requested")

@@ -20,7 +20,7 @@ const OUTCOME = {argument: "argument accepted", refuted: "refutation accepted", 
   revise: "judged not faithful", uncertain: "judge uncertain"};
 const LIMITS = {spending: "stopped at its spending limit", turns: "stopped at its limit of turns", time: "stopped at its time limit",
   faults: "stopped after repeated unusable replies", context: "stopped since the context of the model was full"};
-const SKIPPABLE = ["running", "interrupted", "error", "open", "argued"];
+const SKIPPABLE = ["running", "interrupted", "error", "open", "argued", "refuted"];
 const MAX_CONTEXT = 2 * 2 ** 30;  // the default of the server, which may set another
 const current = () => location.hash.slice(1);
 const fail = error => { $("account-error").textContent = error.message; };
@@ -225,6 +225,9 @@ function submit(event) {
 
 // One run.
 const setting = (name, value, title = "") => `<div><dt>${name}</dt><dd title="${esc(title)}">${esc(value)}</dd></div>`;
+// Whether the model of a run has no price and the run cost nothing.
+const isFree = state => !state.steps.some(s => s.cost_usd)
+  && choices.some(c => c.free && c.provider === state.model?.provider && c.model === state.model?.model);
 // The spending of the stages against their limit: the limit per stage times the stages of the mode, or of the
 // steps when a skip changed the mode. Informalization is left out.
 function renderMeter(state, stages) {
@@ -234,10 +237,8 @@ function renderMeter(state, stages) {
   const share = limit ? spent / limit : 0;
   $("run-meter").className = `meter${share >= .9 ? " high" : share >= .6 ? " mid" : ""}`;
   $("run-meter").firstElementChild.style.width = `${Math.min(100, 100 * share)}%`;
-  const {provider, model} = state.model || {};
-  const free = !spent && choices.some(c => c.free && c.provider === provider && c.model === model);
-  $("run-meter").classList.toggle("hidden", free);
-  $("run-spent").textContent = free ? "no cost" : `${usd(spent)} of ${usd(limit)} spent`;
+  $("run-meter").classList.toggle("hidden", isFree(state));
+  $("run-spent").textContent = isFree(state) ? "no cost" : `${usd(spent)} of ${usd(limit)} spent`;
 }
 function renderRun(state) {
   $("run-title").textContent = titleOf(state);
@@ -258,17 +259,18 @@ function renderRun(state) {
     + (state.status === "interrupted" && state.interruption ? `: ${state.interruption}` : "");
   showError($("run-error"), state.error || "");
   $("run-settings").innerHTML = setting("Model", `${PROVIDERS[m.provider] || m.provider}: ${m.model}`)
-    + (m.effort ? setting("Effort", m.effort) : "") + setting("USD per stage", usd(state.usd))
+    + (m.effort ? setting("Effort", m.effort) : "") + (isFree(state) ? "" : setting("USD per stage", usd(state.usd)))
     + setting("Mode", modeOf(state).name) + setting("Library", state.library || "None")
     + setting("Lean", state.lean) + setting("Context files", (state.context || []).join(", ") || "None")
     + setting("Created", ago(state.created), fullTime(state.created))
-    + setting("Cost so far", usd(cost) + (live ? " and the running steps" : ""),
-      live ? "A step's cost is known when it ends." : "");
+    + (isFree(state) ? "" : setting("Cost so far", usd(cost) + (live ? " and the running steps" : ""),
+      live ? "A step's cost is known when it ends." : ""));
   $("run-log").href = `/api/runs/${state.id}/archive`;
   $("run-actions").classList.remove("hidden");
   $("run-rerun").classList.toggle("hidden", !!state.unreadable);
   $("run-stop").classList.toggle("hidden", state.status !== "running");
   $("run-skip").classList.toggle("hidden", !SKIPPABLE.includes(state.status) || stages.has(3) || !!state.unreadable);
+  $("run-skip").textContent = state.status === "refuted" ? "Verify in Lean" : "Skip to formalization";
   $("run-resume").classList.toggle("hidden", !["interrupted", "error"].includes(state.status) || !!state.unreadable);
   $("run-continue").classList.toggle("hidden", state.status !== "open");
   $("run-delete").classList.toggle("hidden", live);
@@ -486,7 +488,7 @@ addEventListener("load", () => {
   on("submit", "change", remember);
   on("form-reset", "click", resetForm);
   on("library", "change", chooseLibrary);
-  for (const [verb, label] of [["stop", "Stopping"], ["skip", "Skipping"], ["resume", "Resuming"], ["informalize", "Starting"]]) {
+  for (const [verb, label] of [["stop", "Stopping"], ["skip", "Starting"], ["resume", "Resuming"], ["informalize", "Starting"]]) {
     act(verb, label, async () => { await post(verb); await refreshRun(run.id); });
   }
   act("continue", "Starting", async () => { await post("continue"); await refreshRun(run.id); },

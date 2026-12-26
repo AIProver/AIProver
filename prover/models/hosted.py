@@ -15,11 +15,14 @@ import time
 import warnings
 from pathlib import Path
 
+import httpx
 import litellm
+from litellm.exceptions import MidStreamFallbackError
 
 from prover.models.clients import Progress, SessionError, files_of, seconds_of
 from prover.models.endpoints import is_local, key_of, prices_of
 from prover.tools.tools import Tools
+from prover.utils import log
 
 litellm.telemetry = False
 litellm.suppress_debug_info = True
@@ -87,6 +90,13 @@ def reply(entry: dict, messages: list, tools: list | None = None, progress=lambd
     if not (answer and answer.choices):
         raise ValueError("the server sent a reply without content")
     return answer
+
+
+def disconnected(error: BaseException | None) -> bool:
+    """Whether a server could not be reached or broke off its reply, which LiteLLM reports by several types of error."""
+    while error and not isinstance(error, (httpx.TransportError, MidStreamFallbackError)):
+        error = error.__cause__ or error.__context__
+    return error is not None
 
 
 def cost_of(entry: dict, answer) -> float:
@@ -183,16 +193,22 @@ class Session:
             answer = reply(self.entry, self.messages, self.schemas, self.progress.add, timeout=max(1, min(REPLY_SECONDS, left)))
             self.cost += cost_of(self.entry, answer)
         except litellm.ContextWindowExceededError as error:
-            if not shorten(self.messages):
+            shortened = shorten(self.messages)
+            if not shortened:
                 if not forget(self.messages):
                     return self.stop("context", "the context of the model is too small for this step; add the model with a larger one", error)
                 self.told = False  # the notice may be among the messages removed
+            log(self.folder.parent, "context full", step=self.folder.name, removed="tool results" if shortened else "oldest replies")
             return self.ask()
         except Exception as error:
             if isinstance(error, (litellm.Timeout, TimeoutError)) and left < REPLY_SECONDS:  # the session set this limit
                 self.limit = "time"
                 return None
-            raise SessionError(str(error), self.cost) from error
+            text = str(error)
+            if self.entry.get("api_base") and disconnected(error):
+                text = (f"The model server at {self.entry['api_base']} cannot be reached or broke off its reply. "
+                        f"Start it again if it has stopped, and then resume the run.\n\n{error}")  # fmt: skip
+            raise SessionError(text, self.cost) from error
         message = answer.choices[0].message
         self.text = THOUGHTS.sub("", message.content or "").strip() or self.text
         self.progress.end()

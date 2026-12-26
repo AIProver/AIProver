@@ -164,9 +164,9 @@ def remove_socket() -> None:
 def serve() -> None:
     """Fork into the background, so that the service belongs to no tool process, load the model, and answer
     queries one at a time until IDLE_SECONDS pass without one or the resident memory exceeds MEMORY_BYTES."""
-    if os.fork():
+    if service := os.fork():
+        (SHARED / "embed.pid").write_text(str(service))  # before the launcher ends, after which `alive` reads it
         os._exit(0)
-    (SHARED / "embed.pid").write_text(str(os.getpid()))
     import torch
     from transformers import AutoModel, AutoTokenizer
 

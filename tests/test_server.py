@@ -69,6 +69,24 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(args, [sys.executable, str(utils.SOURCE / "stages" / "run.py"), str(folder)])
 
 
+class LaunchTest(ServerTest):
+    def test_a_run_counts_as_live_once_it_is_launched(self):
+        folder, looks = self.make_run(status="running"), []
+
+        def live():  # which shows the process only at the third look after its start
+            looks.append(self.popen.called)
+            return {str(folder): PROCESS} if sum(looks) >= 3 else {}
+
+        with mock.patch("prover.server.lifecycle.live_runs", live):
+            self.popen.return_value.poll.return_value = None
+            lifecycle.launch(folder)
+            self.assertEqual(lifecycle.read_state(folder)["status"], "running")
+        self.popen.reset_mock()
+        self.popen.return_value.poll.return_value = 1  # it ended at once, so no look finds it
+        lifecycle.launch(folder)
+        self.assertEqual(lifecycle.read_state(folder)["status"], "interrupted")
+
+
 class RoutesTest(ServerTest):
     def test_pages_static_files_and_host(self):
         page = self.client.get("/runs")
@@ -273,7 +291,7 @@ class RunRoutesTest(ServerTest):
 
     def test_skip_starts_the_run_in_formalization_mode(self):
         self.kill_tree.side_effect = lambda *args: self.live.clear()  # the killed process is gone
-        for status in ("running", "interrupted", "error", "open", "argued"):
+        for status in ("running", "interrupted", "error", "open", "argued", "refuted"):
             with self.subTest(status=status):
                 self.popen.reset_mock()
                 folder = self.make_run(status=status, mode="prove", error="old")
@@ -286,7 +304,7 @@ class RunRoutesTest(ServerTest):
         self.kill_tree.assert_called_once_with(PROCESS.pid, lifecycle.TERMINATE_SECONDS)
 
     def test_skip_is_refused_when_decided_or_past_argument(self):
-        cases = [{"status": "proved"}, {"status": "refuted"}, {"status": "open", "steps": [("3-1-sketch", 3)]}]
+        cases = [{"status": "proved"}, {"status": "refuted", "steps": [("3-sketch_1", 3)]}, {"status": "open", "steps": [("3-1-sketch", 3)]}]
         for case in cases:
             with self.subTest(case=case):
                 folder = self.make_run(**case)

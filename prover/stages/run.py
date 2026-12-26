@@ -49,6 +49,10 @@ class Run:
         formal = self.state.get("formal")
         return self.state["statement"] + (f"\n\nThis Lean theorem states it and decides its meaning:\n```lean\n{formal}```" if formal else "")
 
+    def accepted(self, outcome: str) -> bool:
+        """Whether a referee accepted an "argument" for the statement or found it "refuted"."""
+        return any(s.get("outcome") == outcome for s in self.state["steps"])
+
     def finished(self, name: str) -> str | None:
         """The report of a step done earlier, if any."""
         report = self.folder / name / "report.md"
@@ -203,9 +207,8 @@ class Run:
                 else argue.argue(self)  # fmt: skip
         if outcome == "argument" and mode != "prove":
             outcome, reason = formalize.formalize(self, argument)
-        if outcome in ("", "argument"):  # without a proof in Lean; the argument counts only if a referee accepted it
-            accepted = any(s["outcome"] == "argument" for s in self.state["steps"])
-            outcome = "argued" if accepted else "unproved"
+        if outcome in ("", "argument"):  # without a result in Lean, what a referee accepted counts
+            outcome = "argued" if self.accepted("argument") else "refuted" if self.accepted("refuted") else "unproved"
         self.save(status=outcome, error=reason)
         self.log("run ended", status=self.state["status"], reason=reason)
 

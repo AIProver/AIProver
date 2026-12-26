@@ -18,6 +18,10 @@ ESCALATIONS = 4  # rounds of proving the lemmas that end in escalations
 REPAIRS = 2  # sessions of one escalation
 VERDICTS = ("verdict", ("faithful", "revise", "uncertain"))
 UNFINISHED = "it reached its limit without a verdict"
+REFUTED = """A referee accepted the refutation below, so the statement is false. Formalize the statement itself, never its
+negation, and then prove the negation of the Lean theorem in `refutation.lean`.
+
+"""
 FILES = {"prove": "answer.lean", "revise": "sketch.lean", "refute": "refutation.lean", "retry": "report.md"}
 RETRY = "An earlier attempt was rejected or failed: {problem}\n\nIts file was:\n```lean\n{previous}\n```\n"
 
@@ -80,7 +84,10 @@ class Stage:
     def audit(self, statement: str) -> str:
         """The issues found by testing, a blind read-back, and a judge; empty if the statement is faithful."""
         example, evidence, self.automatic = gates.evidence(statement, self.library)
-        if example:
+        if self.run.accepted("refuted"):  # a counterexample is then expected, and the sketch is told of it
+            self.run.save(counterexample=example)
+            evidence += f" {example} The statement is faithful only if this also refutes the source." if example else ""
+        elif example:
             return f"The formal statement is false, so it is not the source's or the source is false. {example}"
         _, reading = self.say("3-readback", "Blind read-back", "readback", tools=False, lean=gates.comment_free(statement))
         _, report = self.say("3-judge", "Faithfulness judgement", "judge", tools=False, verdict=VERDICTS, lean=statement,
@@ -262,6 +269,8 @@ def formalize(run, argument: str) -> tuple[str, str]:
     and a note. The file solution.lean is written only for a proof that lean.verify accepted; with a library, a proof
     whose review also accepts the statement joins the library. A verified refutation goes to refutation.lean."""
     argument = re.sub(r"\A\s*[\W_]*outcome.*\n", "", argument, flags=re.I)
+    if run.accepted("refuted"):
+        argument = REFUTED + argument
     try:
         final, doubt = Stage(run, argument).go()
     except Failed as failure:

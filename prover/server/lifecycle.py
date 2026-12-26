@@ -21,6 +21,7 @@ from prover.utils import ROOT, SOURCE, kill_tree, log, read_json, write_json
 
 RUN_PY, TOOLS = processes.RUN_PY, SOURCE / "tools" / "tools.py"
 TERMINATE_SECONDS = 20
+START_SECONDS = 10  # until the command line of a new process is visible, which takes longer when memory is short
 MAX_RUNS = int(os.environ.get("AIPROVER_MAX_RUNS") or 4)  # runs in progress at once
 LAUNCHES = threading.Lock()  # one check and start of a run process at a time, so that a run never runs twice
 
@@ -86,7 +87,7 @@ def saved_state(folder) -> dict:
 def launch(folder, state: dict | None = None) -> dict | None:
     """Save the run's `state`, if given, and start the run in a session of its own, so that it outlives this server;
     409 if it runs already, 429 if as many runs as allowed are in progress."""
-    with LAUNCHES:  # Popen returns after the program started, so the next check sees it
+    with LAUNCHES:
         live = live_runs()
         if str(folder) in live:
             raise HTTPException(409, "the run is running already")
@@ -98,6 +99,9 @@ def launch(folder, state: dict | None = None) -> dict | None:
         with open(folder / "run.log", "ab") as output:
             process = subprocess.Popen([sys.executable, RUN_PY, str(folder)], cwd=ROOT,
                                        stdin=subprocess.DEVNULL, stdout=output, stderr=output, start_new_session=True)  # fmt: skip
+        deadline = time.monotonic() + START_SECONDS
+        while str(folder) not in live_runs() and process.poll() is None and time.monotonic() < deadline:
+            time.sleep(0.01)  # so that the next check sees the run
     threading.Thread(target=process.wait, daemon=True).start()  # a child that nobody waits for stays as a zombie
     return state
 

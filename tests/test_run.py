@@ -294,6 +294,21 @@ class RunTest(unittest.TestCase):
         self.assertFalse((self.folder / "solution.lean").exists())
         self.assertFalse(self.stage3("3-lemma"))
 
+    def test_an_accepted_refutation_is_verified_in_lean(self):
+        for refutation, status in (("GOOD", "disproved"), ("BAD", "refuted")):
+            with self.subTest(refutation):
+                self.setUp()
+                self.outcomes["1"] = "refuted"
+                self.assertEqual(self.start()["status"], "refuted")
+                self.assertFalse(self.stage3("3-"))
+                self.state = json.loads((self.folder / "state.json").read_text()) | {"mode": "formalize"}
+                self.false, self.sketches = ["probe_tested"], [{"refutation.lean": refutation}] * 9
+                state = self.start()
+                self.assertEqual(state["status"], status, state["error"])
+                self.assertIn("never its\nnegation", self.prompts["3-statement_1"])
+                for prompt in ("3-judge_1", "3-sketch_1"):  # the counterexample does not reject the statement
+                    self.assertIn("n := 7", self.prompts[prompt])
+
     def test_counterexamples_to_a_lemma_and_to_the_statement(self):
         self.outcomes["1"], self.false = "argument", ["b"]
         state = self.start()

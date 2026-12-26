@@ -1,9 +1,12 @@
 """Tests of the embedding search, with the network and the service replaced."""
 
+import contextlib
 import io
 import json
 import os
 import signal
+import subprocess
+import sys
 import tempfile
 import unittest
 import urllib.error
@@ -98,6 +101,11 @@ class FusionTest(unittest.TestCase):
             self.assertIn("Finset.sum_range_id_mul_two", search.search_declarations(self.project, "prime", 3))
 
 
+def stop_service():
+    with contextlib.suppress(OSError):  # it did not start or has ended
+        os.kill(int((embed.SHARED / "embed.pid").read_text()), signal.SIGTERM)
+
+
 class ServiceTest(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -122,6 +130,15 @@ class ServiceTest(unittest.TestCase):
         self.assertEqual(run.call_count, 1)
         self.assertEqual(run.call_args.args[0][-1], "--serve")
 
+    def test_a_service_slow_to_start_counts_as_alive(self):
+        (embed.SHARED / "embed.pid").write_text(str(2**31 - 1))  # of an earlier service
+        self.addCleanup(stop_service)
+        slow = ("import os, sys, time; from pathlib import Path; from prover.tools import embed; fork = os.fork\n"
+                "embed.SHARED, os.fork = Path(sys.argv[1]), lambda: fork() or time.sleep(60)\nembed.serve()")  # fmt: skip
+        subprocess.run([sys.executable, "-c", slow, str(embed.SHARED)], check=True, timeout=60,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)  # fmt: skip
+        self.assertTrue(embed.alive())
+
     def test_a_service_that_dies_gives_none(self):
         self.model.touch()
         with mock.patch("prover.tools.embed.ask", return_value=None), mock.patch("prover.tools.embed.alive", return_value=False), \
@@ -134,7 +151,7 @@ class ServiceTest(unittest.TestCase):
 class RealQueryTest(unittest.TestCase):
     def test_a_query_through_the_service(self):
         if not embed.alive():  # the service that the test starts ends with it
-            self.addCleanup(lambda: os.kill(int((embed.SHARED / "embed.pid").read_text()), signal.SIGTERM))
+            self.addCleanup(stop_service)
         query = "fundamental theorem of algebra"
         with mock.patch("prover.tools.embed.START_SECONDS", 600):  # the disk is busy right after an installation
             self.assertEqual(embed.query_vector(query).shape, (1024,))

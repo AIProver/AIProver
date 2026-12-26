@@ -144,6 +144,8 @@ class Server(http.server.BaseHTTPRequestHandler):
             if len(json.dumps(messages)) > self.room:
                 return self.send(400, {"error": {"message": "This model's maximum context length is 1000 tokens.", "code": 400}})
             calls, arguments = True, json.dumps({"path": "report.md", "content": "w" * 2000})
+        if self.behavior == "loading":
+            return self.send(503, {"error": {"message": "the model is still loading"}})
         half = len(arguments) // 2
         pieces = [{"tool_calls": [call("report_word", arguments[:half]) | {"index": 0}]},
                   {"tool_calls": [{"index": 0, "function": {"arguments": arguments[half:]}}]}] if calls else [{"content": c} for c in said]  # fmt: skip
@@ -152,10 +154,14 @@ class Server(http.server.BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.end_headers()
+        if self.behavior == "vanishing":
+            pieces = [{"content": "a"}]
         for delta, finish in [*((piece, None) for piece in pieces), ({}, "length" if calls and self.behavior == "cut" else "tool_calls" if calls else "stop")]:
             chunk = {"id": "1", "object": "chat.completion.chunk", "created": 1, "model": "m",
                      "choices": [{"index": 0, "delta": delta, "finish_reason": finish}]}  # fmt: skip
             self.wfile.write(f"data: {json.dumps(chunk)}\n\n".encode())
+            if self.behavior == "vanishing":
+                return
         self.wfile.write(b"data: [DONE]\n\n")
 
 
@@ -195,11 +201,25 @@ class RealServer(Case):
         self.assertEqual("".join(pieces), "Sure.")
         self.assertGreater(hosted.cost_of(self.entry | {"input_price": 1}, priced), 0)
 
+    def test_a_server_that_stops_is_named(self):
+        self.folder.mkdir()
+        plain = "server at .* cannot be reached or broke off its reply"
+        session = lambda **changes: hosted.hosted_session(self.entry | changes, "x", self.folder, 1.0, {"folder": self.folder})
+        for model in ("openai/m", "hosted_vllm/m", "ollama_chat/m"):  # whose errors LiteLLM gives different types
+            with self.subTest(model), self.assertRaisesRegex(clients.SessionError, plain):
+                session(model=model, api_base="http://127.0.0.1:1/v1")
+        with patch.object(Server, "behavior", "vanishing"), self.assertRaisesRegex(clients.SessionError, plain):
+            session()
+        with patch.object(Server, "behavior", "loading"), self.assertRaisesRegex(clients.SessionError, "^litellm.*still loading"):
+            session()
+
     def test_a_full_context_loses_the_oldest_replies(self):
         self.folder.mkdir()
         session = lambda turns: hosted.hosted_session(self.entry | {"turns": turns}, "the prompt", self.folder, 1.0, {"folder": self.folder})
         with patch.object(Server, "behavior", "wordy"):
             self.assertEqual(session(30)[2], "turns")  # it fills the context several times and goes on
+            cuts = [json.loads(line) for line in (self.root / "log.jsonl").open()]
+            self.assertEqual({(cut["event"], cut["step"], cut["removed"]) for cut in cuts}, {("context full", "work", "oldest replies")})
             sent = Server.last
             self.assertEqual(sent[0]["content"], "the prompt" + hosted.FORGOTTEN)
             self.assertEqual(sent[1]["role"], "assistant")
